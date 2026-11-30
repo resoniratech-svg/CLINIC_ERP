@@ -199,7 +199,7 @@ export const LoginPage = () => {
         {/* Top Branding Header */}
         <div className="relative z-10 flex justify-center">
           <img
-            src="/assets/wecare_logo_cropped.png"
+            src="/assets/we_care.png"
             alt="WeCare Homeopathy"
             className="h-44 xl:h-52 2xl:h-60 w-auto object-contain transition-all"
             style={{
@@ -365,7 +365,7 @@ export const LoginPage = () => {
           {/* Mobile Top Branding */}
           <div className="lg:hidden text-center mb-4">
             <img
-              src="/assets/wecare_logo_cropped.png"
+              src="/assets/wecare_logo.png"
               alt="WeCare Homeopathy"
               className="h-16 w-auto object-contain mx-auto mb-1.5 drop-shadow-xs"
             />
@@ -381,7 +381,7 @@ export const LoginPage = () => {
             <div className="flex flex-col items-center text-center">
               <div className="hidden lg:block mb-2">
                 <img
-                  src="/assets/wecare_logo_cropped.png"
+                  src="/assets/wecare_logo.png"
                   alt="WeCare Homeopathy"
                   className="h-24 sm:h-26 w-auto object-contain drop-shadow-xs"
                 />
