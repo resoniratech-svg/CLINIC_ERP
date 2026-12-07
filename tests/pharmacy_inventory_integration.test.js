@@ -1,5 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 describe('Pharmacy Portal — Inventory & Formulary Module Integration Suite', () => {
 
@@ -332,9 +334,9 @@ describe('Pharmacy Portal — Inventory & Formulary Module Integration Suite', (
       assert.strictEqual(fallbackOption, 'MED-00005 — Arnica Montana (200C)');
     });
 
-    test('6.5 Stock Adjustments dropdown formats option as ${medicine_name} — ${strength} — ${serial_number}', () => {
+    test('6.5 Stock Adjustments dropdown formats option as ${medicine_name}${strength ? " — " + strength : ""} — ${serial_number}', () => {
       const formatAdjustmentOption = (m) =>
-        `${m.medicine_name} — ${m.strength || 'Standard'} — ${m.serial_number || ('MED-' + String(m.id).padStart(5, '0'))}`;
+        `${m.medicine_name}${m.strength ? ` — ${m.strength}` : ''} — ${m.serial_number || ('MED-' + String(m.id).padStart(5, '0'))}`;
 
       const optionText = formatAdjustmentOption({
         id: 1,
@@ -348,9 +350,69 @@ describe('Pharmacy Portal — Inventory & Formulary Module Integration Suite', (
         id: 7,
         serial_number: null,
         medicine_name: 'Belladonna',
-        strength: '30C'
+        strength: ''
       });
-      assert.strictEqual(fallbackOption, 'Belladonna — 30C — MED-00007');
+      assert.strictEqual(fallbackOption, 'Belladonna — MED-00007');
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // 7. DELETE MEDICINE & FLEXIBLE IMPORT SOURCE CONTRACTS (BOTH PORTALS)
+  // --------------------------------------------------------------------------
+  describe('7. Delete Medicine Modal, API & Flexible Excel Import Contracts', () => {
+    const rootDir = path.resolve(process.cwd());
+    const readSrc = (rel) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
+
+    test('7.1 API client exposes deleteMedicine calling DELETE /pharmacy/medicines/:id', () => {
+      const apiSrc = readSrc('src/api/index.js');
+      assert.match(apiSrc, /deleteMedicine:\s*\(id\)\s*=>\s*axiosClient\.delete\(`\/pharmacy\/medicines\/\$\{id\}`\)/);
+    });
+
+    test('7.2 Both portals include Trash2 Delete action button, tooltip, and hover red styling', () => {
+      const superAdminSrc = readSrc('src/pages/pharmacy/MedicineMasterPage.jsx');
+      const pharmacySrc = readSrc('src/pages/pharmacy/PharmacyInventoryHubPage.jsx');
+
+      for (const src of [superAdminSrc, pharmacySrc]) {
+        assert.ok(src.includes('Trash2'), 'Expected Trash2 icon import/usage');
+        assert.ok(src.includes('title="Delete"'), 'Expected "Delete" tooltip on trash button');
+        assert.ok(src.includes('hover:text-rose-600') || src.includes('hover:text-red-600'), 'Expected red hover styling on delete icon');
+      }
+    });
+
+    test('7.3 Both portals implement Delete Medicine? confirmation modal with exact copy and loading guard', () => {
+      const superAdminSrc = readSrc('src/pages/pharmacy/MedicineMasterPage.jsx');
+      const pharmacySrc = readSrc('src/pages/pharmacy/PharmacyInventoryHubPage.jsx');
+
+      for (const src of [superAdminSrc, pharmacySrc]) {
+        assert.ok(src.includes('title="Delete Medicine?"'), 'Expected Delete Medicine? modal title');
+        assert.ok(src.includes('Are you sure you want to delete'), 'Expected delete confirmation prompt');
+        assert.ok(src.includes('This action cannot be undone.'), 'Expected irreversible action copy');
+        assert.ok(src.includes('disabled={deleting}') || src.includes('disabled={isDeleting}'), 'Expected loading state preventing double-clicks');
+        assert.ok(src.includes('pharmacyApi.deleteMedicine('), 'Expected deleteMedicine API call');
+      }
+    });
+
+    test('7.4 Both portals support header warnings, optional Sl.No helper copy, and 5-card import summary', () => {
+      const superAdminSrc = readSrc('src/pages/pharmacy/MedicineMasterPage.jsx');
+      const pharmacySrc = readSrc('src/pages/pharmacy/PharmacyInventoryHubPage.jsx');
+
+      for (const src of [superAdminSrc, pharmacySrc]) {
+        assert.ok(src.includes('previewData.warnings') && src.includes('importResult.warnings'), 'Expected warnings rendering for duplicate mapped columns');
+        assert.ok(src.includes('Sl.No') || src.includes('Serial Number'), 'Expected optional serial helper copy');
+        assert.ok(src.includes('Total Rows'), 'Expected Total Rows summary metric');
+        assert.ok(src.includes('Skipped') && src.includes('Failed'), 'Expected Skipped and Failed summary metrics');
+      }
+    });
+
+    test('7.5 Pharmacy operational dropdowns request active-only medicines to exclude soft-deleted rows', () => {
+      const adjSrc = readSrc('src/pages/pharmacy/StockAdjustmentsPage.jsx');
+      const monSrc = readSrc('src/pages/pharmacy/StockMonitoringPage.jsx');
+      const retSrc = readSrc('src/pages/pharmacy/MedicineReturnsPage.jsx');
+      const hubSrc = readSrc('src/pages/pharmacy/PharmacyInventoryHubPage.jsx');
+
+      for (const src of [adjSrc, monSrc, retSrc, hubSrc]) {
+        assert.match(src, /getMedicines\(\s*\{\s*[^}]*status:\s*['"]active['"]/);
+      }
     });
   });
 

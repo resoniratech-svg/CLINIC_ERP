@@ -98,7 +98,7 @@ export const MedicineReturnsPage = () => {
       remarks: '',
     });
     try {
-      const mRes = await pharmacyApi.getMedicines();
+      const mRes = await pharmacyApi.getMedicines({ status: 'active' });
       if (mRes.success) setMedicines(mRes.data || []);
     } catch (err) {
       console.error('Error fetching medicines:', err);

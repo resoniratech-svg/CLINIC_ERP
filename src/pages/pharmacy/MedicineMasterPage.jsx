@@ -7,7 +7,7 @@ import { Modal } from '../../components/common/Modal';
 import { Badge } from '../../components/common/Badge';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { Pill, Plus, Search, AlertCircle, CheckCircle2, Edit3, Eye, Check, X, Package, ShieldCheck, FileSpreadsheet, UploadCloud, AlertTriangle, Download } from 'lucide-react';
+import { Pill, Plus, Search, AlertCircle, CheckCircle2, Edit3, Eye, Check, X, Package, ShieldCheck, FileSpreadsheet, UploadCloud, AlertTriangle, Download, Trash2 } from 'lucide-react';
 
 export const MedicineMasterPage = () => {
   const { isSuperAdmin } = useAuth();
@@ -99,22 +99,22 @@ export const MedicineMasterPage = () => {
   const handleDownloadSample = () => {
     const sampleData = [
       {
-        'Sl.No': 1,
         'Medicine Name': 'Arnica Montana',
         'Potency (Optional)': '200C',
-        'Quantity': 50,
+        'Quantity (Optional)': 50,
+        'Serial Number (Optional)': '',
       },
       {
-        'Sl.No': 2,
         'Medicine Name': 'Nux Vomica',
         'Potency (Optional)': '30C',
-        'Quantity': 30,
+        'Quantity (Optional)': 30,
+        'Serial Number (Optional)': '',
       },
       {
-        'Sl.No': 3,
         'Medicine Name': 'Chamomilla Mother Tincture',
         'Potency (Optional)': '',
-        'Quantity': 20,
+        'Quantity (Optional)': '',
+        'Serial Number (Optional)': '',
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleData);
@@ -175,7 +175,9 @@ export const MedicineMasterPage = () => {
         items: previewData.valid_items,
         row_issues: previewData.row_issues,
         duplicate_rows: previewData.duplicate_rows,
-        invalid_rows: previewData.invalid_rows
+        skipped_rows: previewData.skipped_rows || 0,
+        invalid_rows: previewData.invalid_rows,
+        warnings: previewData.warnings || []
       };
       const res = await pharmacyApi.confirmMedicineImport(payload);
       if (res.success) {
@@ -202,6 +204,10 @@ export const MedicineMasterPage = () => {
   const [viewingMed, setViewingMed] = useState(null);
   const [stockDetail, setStockDetail] = useState(null);
   const [loadingStock, setLoadingStock] = useState(false);
+
+  // Delete Medicine Modal
+  const [deletingMed, setDeletingMed] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const { showToast } = useToast();
 
@@ -342,6 +348,26 @@ export const MedicineMasterPage = () => {
     }
   };
 
+  // Delete Medicine Handler
+  const handleConfirmDelete = async () => {
+    if (!deletingMed || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      const res = await pharmacyApi.deleteMedicine(deletingMed.id);
+      if (res.success) {
+        showToast(res.message || 'Medicine deleted successfully', 'success');
+        setDeletingMed(null);
+        fetchMedicines();
+      } else {
+        showToast(res.message || 'Failed to delete medicine', 'error');
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Failed to delete medicine', 'error');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -462,6 +488,14 @@ export const MedicineMasterPage = () => {
                           className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                         >
                           <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingMed(m)}
+                          title="Delete"
+                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </td>
@@ -612,8 +646,8 @@ export const MedicineMasterPage = () => {
                       <span className="font-bold text-blue-600 hover:underline">Click to browse</span>
                       <span className="text-slate-500"> or drag and drop your spreadsheet here</span>
                     </div>
-                    <p className="text-[11px] text-slate-400">
-                      Supported: .xlsx, .xls, .csv (Required: Medicine Name • Optional: Potency, Quantity, Sl.No)
+                    <p className="text-[11px] text-slate-500">
+                      Only <strong className="text-slate-700">Medicine Name</strong> is required (also accepts Product Name, Drug Name, Remedy, Medicine, Drugs, Item Name). Potency, Quantity &amp; Serial Number are optional. Numeric Sl.No counters are ignored and MED-xxxxx serials are auto-generated.
                     </p>
                   </label>
                 </div>
@@ -694,8 +728,21 @@ export const MedicineMasterPage = () => {
                     </div>
                   </div>
 
+                  {/* Header Warnings */}
+                  {previewData.warnings && previewData.warnings.length > 0 && (
+                    <div className="border border-amber-200 bg-amber-50 rounded-xl p-3 space-y-1">
+                      <div className="font-bold text-amber-900 text-[11px] flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>Header Mapping Warnings:</span>
+                      </div>
+                      {previewData.warnings.map((w, i) => (
+                        <p key={i} className="text-[11px] text-amber-800">{w}</p>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Summary Counters */}
-                  <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                     <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50">
                       <div className="text-[10px] uppercase font-bold text-slate-400">Total Rows</div>
                       <div className="text-base font-extrabold text-slate-800">{previewData.total_rows}</div>
@@ -705,12 +752,16 @@ export const MedicineMasterPage = () => {
                       <div className="text-base font-extrabold text-emerald-700">{previewData.new_items_count ?? previewData.valid_rows}</div>
                     </div>
                     <div className="p-2.5 rounded-xl border border-blue-200 bg-blue-50/60">
-                      <div className="text-[10px] uppercase font-bold text-blue-600">Merged / Stock</div>
-                      <div className="text-base font-extrabold text-blue-700">{previewData.merged_count ?? previewData.duplicate_rows}</div>
+                      <div className="text-[10px] uppercase font-bold text-blue-600">Merged</div>
+                      <div className="text-base font-extrabold text-blue-700">{previewData.merged_count ?? previewData.duplicate_rows ?? 0}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/60">
+                      <div className="text-[10px] uppercase font-bold text-amber-600">Skipped</div>
+                      <div className="text-base font-extrabold text-amber-700">{previewData.skipped_rows ?? 0}</div>
                     </div>
                     <div className="p-2.5 rounded-xl border border-red-200 bg-red-50/60">
-                      <div className="text-[10px] uppercase font-bold text-red-600">Invalid</div>
-                      <div className="text-base font-extrabold text-red-700">{previewData.invalid_rows}</div>
+                      <div className="text-[10px] uppercase font-bold text-red-600">Failed</div>
+                      <div className="text-base font-extrabold text-red-700">{previewData.invalid_rows ?? 0}</div>
                     </div>
                   </div>
 
@@ -719,7 +770,7 @@ export const MedicineMasterPage = () => {
                     <div className="border border-amber-200 bg-amber-50/40 rounded-xl p-3">
                       <div className="flex items-center gap-1.5 font-bold text-amber-900 text-[11px] mb-2">
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Notices & Issues ({previewData.row_issues.length}):</span>
+                        <span>Notices, Skipped &amp; Failed Rows ({previewData.row_issues.length}):</span>
                       </div>
                       <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 text-[11px]">
                         {previewData.row_issues.map((issue, idx) => (
@@ -727,12 +778,14 @@ export const MedicineMasterPage = () => {
                             <div className="truncate">
                               <span className="font-bold text-slate-700">Row {issue.row}: </span>
                               <span className="text-slate-900 font-semibold">{issue.medicine_name || '(empty name)'} </span>
-                              <span className="text-slate-500 font-mono text-[10px]">({issue.potency || 'no potency'})</span>
+                              {issue.potency && (
+                                <span className="text-slate-500 font-mono text-[10px]">({issue.potency})</span>
+                              )}
                             </div>
                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                               issue.status === 'will_merge'
                                 ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                : issue.status === 'duplicate' 
+                                : (issue.status === 'duplicate' || issue.status === 'skipped')
                                 ? 'bg-amber-100 text-amber-800 border border-amber-200' 
                                 : 'bg-red-100 text-red-800 border border-red-200'
                             }`}>
@@ -797,20 +850,60 @@ export const MedicineMasterPage = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50">
-                  <div className="text-[10px] uppercase font-bold text-emerald-700">Successfully Created</div>
-                  <div className="text-lg font-extrabold text-emerald-800">{importResult.successfully_imported}</div>
+              {importResult.warnings && importResult.warnings.length > 0 && (
+                <div className="border border-amber-200 bg-amber-50 rounded-xl p-3 space-y-1">
+                  <div className="font-bold text-amber-900 text-[11px] flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>Header Warnings:</span>
+                  </div>
+                  {importResult.warnings.map((w, i) => (
+                    <p key={i} className="text-[11px] text-amber-800">{w}</p>
+                  ))}
                 </div>
-                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50">
-                  <div className="text-[10px] uppercase font-bold text-blue-700">Merged / Added Stock</div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="text-[10px] uppercase font-bold text-slate-500">Total Rows</div>
+                  <div className="text-lg font-extrabold text-slate-800">{importResult.total_rows ?? importResult.total_processed ?? 0}</div>
+                </div>
+                <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50">
+                  <div className="text-[10px] uppercase font-bold text-emerald-700">Imported</div>
+                  <div className="text-lg font-extrabold text-emerald-800">{importResult.successfully_imported ?? 0}</div>
+                </div>
+                <div className="p-2.5 rounded-xl border border-blue-200 bg-blue-50">
+                  <div className="text-[10px] uppercase font-bold text-blue-700">Merged</div>
                   <div className="text-lg font-extrabold text-blue-800">{importResult.successfully_merged ?? 0}</div>
                 </div>
-                <div className="p-3 rounded-xl border border-red-200 bg-red-50">
-                  <div className="text-[10px] uppercase font-bold text-red-700">Invalid Rows</div>
-                  <div className="text-lg font-extrabold text-red-800">{importResult.invalid_rows}</div>
+                <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50">
+                  <div className="text-[10px] uppercase font-bold text-amber-700">Skipped</div>
+                  <div className="text-lg font-extrabold text-amber-800">{importResult.skipped_rows ?? 0}</div>
+                </div>
+                <div className="p-2.5 rounded-xl border border-red-200 bg-red-50">
+                  <div className="text-[10px] uppercase font-bold text-red-700">Failed</div>
+                  <div className="text-lg font-extrabold text-red-800">{importResult.invalid_rows ?? 0}</div>
                 </div>
               </div>
+
+              {((importResult.skipped_items && importResult.skipped_items.length > 0) || (importResult.failed_rows && importResult.failed_rows.length > 0)) && (
+                <div className="border border-amber-200 bg-amber-50/40 rounded-xl p-3 space-y-1.5 text-[11px]">
+                  <span className="font-bold text-amber-900 block">Skipped &amp; Failed Row Details:</span>
+                  <div className="max-h-32 overflow-y-auto space-y-1 pr-1">
+                    {[...(importResult.skipped_items || []), ...(importResult.failed_rows || [])].map((r, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 p-2 bg-white rounded-lg border border-amber-100">
+                        <span className="truncate font-semibold text-slate-800">
+                          Row {r.row}: {r.medicine_name || '(empty name)'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          r.status === 'invalid' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {r.reason}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {importResult.details && importResult.details.length > 0 && (
                 <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/50">
@@ -1027,6 +1120,48 @@ export const MedicineMasterPage = () => {
               className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer transition-colors"
             >
               Close
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal: Delete Confirmation */}
+      <Modal
+        isOpen={!!deletingMed}
+        onClose={() => !isDeleting && setDeletingMed(null)}
+        title="Delete Medicine?"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-xs text-slate-700">
+          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-red-50 border border-red-200">
+            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <p className="text-slate-700 leading-relaxed">
+              Are you sure you want to delete{' '}
+              <strong className="text-slate-900">{deletingMed?.medicine_name}</strong>{' '}
+              (<span className="font-mono font-bold text-slate-900">
+                {deletingMed?.serial_number || `MED-${String(deletingMed?.id || 0).padStart(5, '0')}`}
+              </span>)?
+              {' '}This action cannot be undone.
+            </p>
+          </div>
+
+          <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={() => setDeletingMed(null)}
+              disabled={isDeleting}
+              className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl font-medium cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDelete}
+              disabled={isDeleting}
+              className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+            >
+              {isDeleting ? <LoadingSpinner size="sm" /> : <Trash2 className="w-4 h-4" />}
+              <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
             </button>
           </div>
         </div>

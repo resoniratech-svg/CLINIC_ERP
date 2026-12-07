@@ -52,7 +52,7 @@ export const StockMonitoringPage = () => {
 
       const [stockRes, medsRes] = await Promise.all([
         pharmacyApi.getStock(params),
-        pharmacyApi.getMedicines({}),
+        pharmacyApi.getMedicines({ status: 'active' }),
       ]);
 
       if (stockRes.success) setStock(stockRes.data || []);

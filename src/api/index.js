@@ -116,6 +116,7 @@ export const pharmacyApi = {
   getNextMedicineSerial: () => axiosClient.get('/pharmacy/medicines/next-serial'),
   createMedicine: (data) => axiosClient.post('/pharmacy/medicines', data),
   updateMedicine: (id, data) => axiosClient.put(`/pharmacy/medicines/${id}`, data),
+  deleteMedicine: (id) => axiosClient.delete(`/pharmacy/medicines/${id}`),
   getMedicineStockDetail: (id) => axiosClient.get(`/pharmacy/medicines/${id}/stock`),
   previewMedicineImport: (data) =>
     axiosClient.post('/pharmacy/medicines/import/preview', data, {
