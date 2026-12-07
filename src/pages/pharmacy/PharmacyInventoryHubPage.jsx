@@ -201,21 +201,18 @@ export const PharmacyInventoryHubPage = () => {
       showToast('Medicine Name is required', 'warning');
       return;
     }
-    if (!medFormData.strength.trim()) {
-      showToast('Potency / Strength is required', 'warning');
-      return;
-    }
     if (medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) < 0) {
       showToast('Quantity cannot be negative', 'warning');
       return;
     }
 
+    const trimmedStrength = medFormData.strength.trim();
     setSavingMed(true);
     try {
       if (editingMed) {
         const res = await pharmacyApi.updateMedicine(editingMed.id, {
           medicine_name: medFormData.medicine_name.trim(),
-          strength: medFormData.strength.trim(),
+          strength: trimmedStrength || null,
           quantity: medFormData.quantity !== '' ? parseInt(medFormData.quantity, 10) : undefined,
         });
         if (res.success) {
@@ -229,7 +226,7 @@ export const PharmacyInventoryHubPage = () => {
       } else {
         const res = await pharmacyApi.createMedicine({
           medicine_name: medFormData.medicine_name.trim(),
-          strength: medFormData.strength.trim(),
+          strength: trimmedStrength || null,
           quantity: medFormData.quantity !== '' ? parseInt(medFormData.quantity, 10) : undefined,
         });
         if (res.success) {
@@ -328,20 +325,17 @@ export const PharmacyInventoryHubPage = () => {
       showToast('Medicine Name is required', 'warning');
       return;
     }
-    if (!tabAddForm.strength.trim()) {
-      showToast('Potency / Strength is required', 'warning');
-      return;
-    }
     if (tabAddForm.quantity !== '' && parseInt(tabAddForm.quantity, 10) < 0) {
       showToast('Quantity cannot be negative', 'warning');
       return;
     }
 
+    const trimmedStrength = tabAddForm.strength.trim();
     setTabAddSaving(true);
     try {
       const res = await pharmacyApi.createMedicine({
         medicine_name: tabAddForm.medicine_name.trim(),
-        strength: tabAddForm.strength.trim(),
+        strength: trimmedStrength || null,
         quantity: tabAddForm.quantity !== '' ? parseInt(tabAddForm.quantity, 10) : undefined,
       });
 
@@ -370,8 +364,8 @@ export const PharmacyInventoryHubPage = () => {
   const handleProcessFile = (file) => {
     if (!file) return;
     const ext = (file.name || '').split('.').pop().toLowerCase();
-    if (ext !== 'xlsx' && ext !== 'xls') {
-      showToast('Please select a valid Excel (.xlsx or .xls) file', 'warning');
+    if (ext !== 'xlsx' && ext !== 'xls' && ext !== 'csv') {
+      showToast('Please select a valid Excel (.xlsx, .xls) or CSV (.csv) file', 'warning');
       return;
     }
     setSelectedFile(file);
@@ -453,31 +447,31 @@ export const PharmacyInventoryHubPage = () => {
       {
         'Sl.No': 1,
         'Medicine Name': 'Arnica Montana',
-        'Potency': '200C',
+        'Potency (Optional)': '200C',
         'Quantity': 50,
       },
       {
         'Sl.No': 2,
         'Medicine Name': 'Nux Vomica',
-        'Potency': '30C',
+        'Potency (Optional)': '30C',
         'Quantity': 30,
       },
       {
         'Sl.No': 3,
         'Medicine Name': 'Bryonia Alba',
-        'Potency': '200C',
+        'Potency (Optional)': '',
         'Quantity': 40,
       },
       {
         'Sl.No': 4,
         'Medicine Name': 'Belladonna',
-        'Potency': '1M',
+        'Potency (Optional)': '1M',
         'Quantity': 25,
       },
       {
         'Sl.No': 5,
-        'Medicine Name': 'Rhus Tox',
-        'Potency': '30C',
+        'Medicine Name': 'Calendula Mother Tincture',
+        'Potency (Optional)': '',
         'Quantity': 60,
       }
     ];
@@ -715,7 +709,7 @@ export const PharmacyInventoryHubPage = () => {
                           <td className="p-4 font-bold text-slate-800 font-mono">{s.batch_number}</td>
                           <td className="p-4">
                             <div className="font-bold text-slate-800 text-sm">{s.medicine_name}</div>
-                            <div className="text-slate-400 text-2xs">{s.strength || '30C'}</div>
+                            <div className="text-slate-400 text-2xs">{s.strength || '—'}</div>
                           </td>
                           <td className="p-4">
                             <span
@@ -811,14 +805,13 @@ export const PharmacyInventoryHubPage = () => {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Potency / Strength *
+                  Potency / Strength (Optional)
                 </label>
                 <input
                   type="text"
-                  required
                   value={tabAddForm.strength}
                   onChange={(e) => setTabAddForm({ ...tabAddForm, strength: e.target.value })}
-                  placeholder="e.g. 30C, 200C, 1M, Q"
+                  placeholder="e.g. 30C, 200C, 1M, Q (optional)"
                   className="w-full bg-white border border-slate-200 text-slate-800 text-xs font-mono rounded-xl p-3 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
                 />
               </div>
@@ -898,7 +891,7 @@ export const PharmacyInventoryHubPage = () => {
                     <option value="">Select Medicine...</option>
                     {medicines.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.serial_number || `MED-${String(m.id).padStart(5, '0')}`} — {m.medicine_name} ({m.strength || 'Standard'})
+                        {m.serial_number || `MED-${String(m.id).padStart(5, '0')}`} — {m.medicine_name}{m.strength ? ` (${m.strength})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1092,7 +1085,7 @@ export const PharmacyInventoryHubPage = () => {
                       ref={fileInputRef}
                       type="file"
                       id="pharmacy-excel-upload"
-                      accept=".xlsx, .xls"
+                      accept=".xlsx, .xls, .csv"
                       className="hidden"
                       onChange={handleFileChange}
                     />
@@ -1103,9 +1096,11 @@ export const PharmacyInventoryHubPage = () => {
                       <FileSpreadsheet className="w-10 h-10 text-emerald-600" />
                       <div>
                         <span className="font-bold text-blue-600 hover:underline">Click to browse</span>
-                        <span className="text-slate-500"> or drag and drop your Excel file here</span>
+                        <span className="text-slate-500"> or drag and drop your spreadsheet here</span>
                       </div>
-                      <p className="text-xs text-slate-400">Supported formats: .xlsx, .xls (Columns: Sl.No, Medicine Name, Potency, Quantity)</p>
+                      <p className="text-xs text-slate-400">
+                        Supported formats: .xlsx, .xls, .csv (Required: Medicine Name • Optional: Potency, Quantity, Sl.No)
+                      </p>
                     </label>
                   </div>
 
@@ -1144,8 +1139,17 @@ export const PharmacyInventoryHubPage = () => {
                           <span>Name: <strong className="text-slate-800">{previewData.detected_columns?.medicine_name}</strong></span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>Potency: <strong className="text-slate-800">{previewData.detected_columns?.potency}</strong></span>
+                          {previewData.detected_columns?.potency ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>Potency: <strong className="text-slate-800">{previewData.detected_columns?.potency}</strong></span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="w-3.5 h-3.5 rounded-full border border-slate-300 inline-block shrink-0" />
+                              <span className="text-slate-400">Potency: None (Optional)</span>
+                            </>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           {previewData.detected_columns?.serial ? (
@@ -1248,7 +1252,7 @@ export const PharmacyInventoryHubPage = () => {
                                 <tr key={i} className="hover:bg-slate-50/50">
                                   <td className="p-2.5 font-mono text-slate-400">{itm.row}</td>
                                   <td className="p-2.5 font-bold text-slate-800">{itm.medicine_name}</td>
-                                  <td className="p-2.5 font-mono text-slate-600">{itm.strength || itm.potency}</td>
+                                  <td className="p-2.5 font-mono text-slate-600">{itm.strength || itm.potency || '—'}</td>
                                   <td className="p-2.5 font-mono font-bold text-slate-900">{itm.quantity ?? '—'}</td>
                                   <td className="p-2.5">
                                     <span className={`px-2 py-0.5 rounded text-2xs font-bold ${
@@ -1348,7 +1352,9 @@ export const PharmacyInventoryHubPage = () => {
                               </span>
                             )}
                             <span className="font-bold text-slate-800">{item.medicine_name}</span>
-                            <span className="text-slate-500 font-mono text-2xs">({item.potency || item.strength})</span>
+                            {(item.potency || item.strength) && (
+                              <span className="text-slate-500 font-mono text-2xs">({item.potency || item.strength})</span>
+                            )}
                           </div>
                           <span className={`px-2.5 py-0.5 rounded text-2xs font-bold ${
                             item.status === 'imported' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
@@ -1457,7 +1463,7 @@ export const PharmacyInventoryHubPage = () => {
                         {isAggregated ? (
                           <>
                             <td className="p-4 font-semibold text-blue-700">
-                              {item.potency || item.strength || 'Standard'}
+                              {item.potency || item.strength || '—'}
                             </td>
                             <td className="p-4 text-slate-500">{item.generic_name || '—'}</td>
                             <td className="p-4 font-bold text-red-600 text-sm">
@@ -1566,14 +1572,13 @@ export const PharmacyInventoryHubPage = () => {
 
           <div>
             <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
-              Potency / Strength *
+              Potency / Strength (Optional)
             </label>
             <input
               type="text"
-              required
               value={medFormData.strength}
               onChange={(e) => setMedFormData({ ...medFormData, strength: e.target.value })}
-              placeholder="e.g. 30C, 200C, 1M, Q"
+              placeholder="e.g. 30C, 200C, 1M, Q (optional)"
               className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
@@ -1637,7 +1642,7 @@ export const PharmacyInventoryHubPage = () => {
         onClose={() => setIsStockDetailModalOpen(false)}
         title={
           selectedMedStock?.medicine
-            ? `Stock Batches: ${selectedMedStock.medicine.medicine_name} (${selectedMedStock.medicine.strength || 'Standard'})`
+            ? `Stock Batches: ${selectedMedStock.medicine.medicine_name}${selectedMedStock.medicine.strength ? ` (${selectedMedStock.medicine.strength})` : ''}`
             : 'Medicine Stock Batches'
         }
       >

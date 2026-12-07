@@ -393,7 +393,7 @@ export const StockAdjustmentsPage = () => {
                               {a.serial_number}
                             </span>
                           )}
-                          <span className="text-slate-500 font-mono text-2xs">{a.potency || '30C'}</span>
+                          <span className="text-slate-500 font-mono text-2xs">{a.potency || '—'}</span>
                         </div>
                       </td>
                       <td className="p-4 font-mono font-semibold text-slate-700">{a.batch_number || 'N/A'}</td>
@@ -490,7 +490,7 @@ export const StockAdjustmentsPage = () => {
               <option value="">Select Medicine...</option>
               {medicines.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.medicine_name} — {m.strength || 'Standard'} — {m.serial_number || `MED-${String(m.id).padStart(5, '0')}`}
+                  {m.medicine_name}{m.strength ? ` — ${m.strength}` : ''} — {m.serial_number || `MED-${String(m.id).padStart(5, '0')}`}
                 </option>
               ))}
             </select>

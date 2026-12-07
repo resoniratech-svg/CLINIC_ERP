@@ -251,7 +251,7 @@ export const StockMonitoringPage = () => {
               <option value="">-- Select Medicine Item --</option>
               {medicines.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.medicine_name} ({m.strength})
+                  {m.medicine_name}{m.strength ? ` (${m.strength})` : ''}
                 </option>
               ))}
             </select>

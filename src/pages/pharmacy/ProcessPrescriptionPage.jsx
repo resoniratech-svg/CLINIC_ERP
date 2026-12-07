@@ -482,7 +482,7 @@ export const ProcessPrescriptionPage = () => {
                     <td className="p-3.5">
                       <div className="font-bold text-slate-800 text-sm">{item.medicine_name}</div>
                       <div className="text-slate-500 text-xs">
-                        {item.generic_name || 'Homeopathic Dilution'} • {item.potency || '30C'}
+                        {item.generic_name || 'Homeopathic Dilution'}{item.potency ? ` • ${item.potency}` : ''}
                       </div>
                       {item.instructions && (
                         <div className="text-slate-400 text-2xs italic mt-0.5">"{item.instructions}"</div>

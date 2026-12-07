@@ -228,7 +228,7 @@ export const StockTransactionsPage = () => {
                       <td className="p-4">{getTypeBadge(tx.transaction_type, tx.quantity)}</td>
                       <td className="p-4">
                         <div className="font-bold text-slate-800 text-sm">{tx.medicine_name}</div>
-                        <div className="text-slate-400 text-2xs">{tx.potency || '30C'}</div>
+                        <div className="text-slate-400 text-2xs">{tx.potency || '—'}</div>
                       </td>
                       <td className="p-4 font-mono font-semibold text-slate-700">{tx.batch_number || '—'}</td>
                       <td className="p-4 text-center">

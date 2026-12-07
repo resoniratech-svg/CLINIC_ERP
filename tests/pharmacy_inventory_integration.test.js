@@ -248,13 +248,10 @@ describe('Pharmacy Portal — Inventory & Formulary Module Integration Suite', (
       ]);
     });
 
-    test('6.2 Add/Edit modal strictly enforces 4 canonical formulary fields', () => {
+    test('6.2 Add/Edit modal strictly enforces Medicine Name as only required field (Potency & Quantity optional)', () => {
       const validateFormularyForm = (form) => {
         if (!form.medicine_name?.trim()) {
           return { valid: false, error: 'Medicine Name is required' };
-        }
-        if (!form.strength?.trim()) {
-          return { valid: false, error: 'Potency / Strength is required' };
         }
         if (form.quantity !== '' && form.quantity !== undefined && form.quantity !== null) {
           const q = parseInt(form.quantity, 10);
@@ -262,11 +259,12 @@ describe('Pharmacy Portal — Inventory & Formulary Module Integration Suite', (
             return { valid: false, error: 'Quantity cannot be negative' };
           }
         }
+        const trimmedStrength = (form.strength || '').trim();
         return {
           valid: true,
           payload: {
             medicine_name: form.medicine_name.trim(),
-            strength: form.strength.trim(),
+            strength: trimmedStrength || null,
             quantity: form.quantity !== '' && form.quantity !== undefined ? parseInt(form.quantity, 10) : undefined
           }
         };
@@ -289,10 +287,15 @@ describe('Pharmacy Portal — Inventory & Formulary Module Integration Suite', (
       assert.strictEqual(res3.valid, false);
       assert.match(res3.error, /Medicine Name is required/i);
 
-      // Rejects empty strength
+      // Accepts empty or whitespace-only strength (normalizes to null)
       const res4 = validateFormularyForm({ medicine_name: 'Rhus Tox', strength: '' });
-      assert.strictEqual(res4.valid, false);
-      assert.match(res4.error, /Potency \/ Strength is required/i);
+      assert.strictEqual(res4.valid, true);
+      assert.strictEqual(res4.payload.strength, null);
+
+      const res4b = validateFormularyForm({ medicine_name: 'Calendula Mother Tincture', strength: '   ', quantity: '' });
+      assert.strictEqual(res4b.valid, true);
+      assert.strictEqual(res4b.payload.strength, null);
+      assert.strictEqual(res4b.payload.quantity, undefined);
 
       // Rejects negative quantity
       const res5 = validateFormularyForm({ medicine_name: 'Nux Vomica', strength: '30C', quantity: '-10' });

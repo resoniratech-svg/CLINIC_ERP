@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
 import { pharmacyApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { EmptyState } from '../../components/common/EmptyState';
@@ -6,7 +7,7 @@ import { Modal } from '../../components/common/Modal';
 import { Badge } from '../../components/common/Badge';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { Pill, Plus, Search, AlertCircle, CheckCircle2, Edit3, Eye, Check, X, Package, ShieldCheck, FileSpreadsheet, UploadCloud, AlertTriangle } from 'lucide-react';
+import { Pill, Plus, Search, AlertCircle, CheckCircle2, Edit3, Eye, Check, X, Package, ShieldCheck, FileSpreadsheet, UploadCloud, AlertTriangle, Download } from 'lucide-react';
 
 export const MedicineMasterPage = () => {
   const { isSuperAdmin } = useAuth();
@@ -86,13 +87,41 @@ export const MedicineMasterPage = () => {
   const handleProcessFile = (file) => {
     if (!file) return;
     const ext = (file.name || '').split('.').pop().toLowerCase();
-    if (ext !== 'xlsx' && ext !== 'xls') {
-      showToast('Please select a valid Excel (.xlsx or .xls) file', 'warning');
+    if (ext !== 'xlsx' && ext !== 'xls' && ext !== 'csv') {
+      showToast('Please select a valid Excel (.xlsx, .xls) or CSV (.csv) file', 'warning');
       return;
     }
     setSelectedFile(file);
     setPreviewData(null);
     setImportResult(null);
+  };
+
+  const handleDownloadSample = () => {
+    const sampleData = [
+      {
+        'Sl.No': 1,
+        'Medicine Name': 'Arnica Montana',
+        'Potency (Optional)': '200C',
+        'Quantity': 50,
+      },
+      {
+        'Sl.No': 2,
+        'Medicine Name': 'Nux Vomica',
+        'Potency (Optional)': '30C',
+        'Quantity': 30,
+      },
+      {
+        'Sl.No': 3,
+        'Medicine Name': 'Chamomilla Mother Tincture',
+        'Potency (Optional)': '',
+        'Quantity': 20,
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'FormularyTemplate');
+    XLSX.writeFile(wb, 'wecare_formulary_import_template.xlsx');
+    showToast('Sample Formulary Excel template downloaded', 'success');
   };
 
   const handleFileChange = (e) => {
@@ -208,20 +237,17 @@ export const MedicineMasterPage = () => {
       showToast('Medicine Name is required', 'warning');
       return;
     }
-    if (!formData.strength.trim()) {
-      showToast('Potency / Strength is required', 'warning');
-      return;
-    }
     if (formData.quantity !== '' && parseInt(formData.quantity) < 0) {
       showToast('Quantity cannot be negative', 'warning');
       return;
     }
 
+    const trimmedStrength = formData.strength.trim();
     setSavingAdd(true);
     try {
       const res = await pharmacyApi.createMedicine({
         medicine_name: formData.medicine_name.trim(),
-        strength: formData.strength.trim(),
+        strength: trimmedStrength || null,
         quantity: formData.quantity !== '' ? parseInt(formData.quantity) : undefined,
       });
 
@@ -260,16 +286,13 @@ export const MedicineMasterPage = () => {
       showToast('Medicine Name is required', 'warning');
       return;
     }
-    if (!editFormData.strength.trim()) {
-      showToast('Potency / Strength is required', 'warning');
-      return;
-    }
 
+    const trimmedStrength = (editFormData.strength || '').trim();
     setSavingEdit(true);
     try {
       const res = await pharmacyApi.updateMedicine(editingMed.id, {
         medicine_name: editFormData.medicine_name.trim(),
-        strength: editFormData.strength.trim(),
+        strength: trimmedStrength || null,
         quantity: editFormData.quantity !== '' ? parseInt(editFormData.quantity, 10) : undefined,
       });
 
@@ -474,14 +497,13 @@ export const MedicineMasterPage = () => {
 
           <div>
             <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
-              Potency / Strength *
+              Potency / Strength (Optional)
             </label>
             <input
               type="text"
-              required
               value={formData.strength}
               onChange={(e) => setFormData({ ...formData, strength: e.target.value })}
-              placeholder="e.g. 30C, 200C, 1M, Q"
+              placeholder="e.g. 30C, 200C, 1M, Q (optional)"
               className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
@@ -547,9 +569,19 @@ export const MedicineMasterPage = () => {
             <>
               {/* File Selector */}
               <div>
-                <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
-                  Choose Excel File (.xlsx / .xls) *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-800 uppercase text-[11px]">
+                    Choose Excel / CSV File (.xlsx / .xls / .csv) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSample}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Sample Template</span>
+                  </button>
+                </div>
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -567,7 +599,7 @@ export const MedicineMasterPage = () => {
                     ref={fileInputRef}
                     type="file"
                     id="medicine-excel-upload"
-                    accept=".xlsx, .xls"
+                    accept=".xlsx, .xls, .csv"
                     className="hidden"
                     onChange={handleFileChange}
                   />
@@ -578,9 +610,11 @@ export const MedicineMasterPage = () => {
                     <FileSpreadsheet className="w-9 h-9 text-emerald-600" />
                     <div>
                       <span className="font-bold text-blue-600 hover:underline">Click to browse</span>
-                      <span className="text-slate-500"> or drag and drop your Excel file here</span>
+                      <span className="text-slate-500"> or drag and drop your spreadsheet here</span>
                     </div>
-                    <p className="text-[11px] text-slate-400">Supported formats: .xlsx, .xls</p>
+                    <p className="text-[11px] text-slate-400">
+                      Supported: .xlsx, .xls, .csv (Required: Medicine Name • Optional: Potency, Quantity, Sl.No)
+                    </p>
                   </label>
                 </div>
 
@@ -619,8 +653,17 @@ export const MedicineMasterPage = () => {
                         <span>Name: <strong className="text-slate-800">{previewData.detected_columns?.medicine_name}</strong></span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>Potency: <strong className="text-slate-800">{previewData.detected_columns?.potency}</strong></span>
+                        {previewData.detected_columns?.potency ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Potency: <strong className="text-slate-800">{previewData.detected_columns?.potency}</strong></span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="w-3.5 h-3.5 rounded-full border border-slate-300 inline-block shrink-0" />
+                            <span className="text-slate-400">Potency: None (Optional)</span>
+                          </>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5">
                         {previewData.detected_columns?.serial ? (
@@ -782,7 +825,9 @@ export const MedicineMasterPage = () => {
                             </span>
                           )}
                           <span className="font-bold text-slate-800">{item.medicine_name}</span>
-                          <span className="text-slate-500 font-mono text-[10px]">({item.potency || item.strength})</span>
+                          {(item.potency || item.strength) && (
+                            <span className="text-slate-500 font-mono text-[10px]">({item.potency || item.strength})</span>
+                          )}
                         </div>
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           item.status === 'imported' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
@@ -838,14 +883,13 @@ export const MedicineMasterPage = () => {
 
           <div>
             <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
-              Potency / Strength *
+              Potency / Strength (Optional)
             </label>
             <input
               type="text"
-              required
               value={editFormData.strength || ''}
               onChange={(e) => setEditFormData({ ...editFormData, strength: e.target.value })}
-              placeholder="e.g. 30C, 200C, 1M, Q"
+              placeholder="e.g. 30C, 200C, 1M, Q (optional)"
               className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
