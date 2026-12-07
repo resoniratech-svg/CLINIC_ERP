@@ -453,11 +453,11 @@ describe('Pharmacy Portal & Super Admin Pharmacy Master Alignment Integration Su
       expect(checkRes.body.data[0].quantity).toBe(50);
     });
 
-    test('6.4 Rejects ambiguous duplicate headers for the same logical column', async () => {
+    test('6.4 Duplicate mapped headers use the first column and return a warning (instead of failing)', async () => {
       const xlsx = require('xlsx');
       const wsData = [
         ['Medicine Name', 'Strength', 'Quantity', 'Stock Qty'],
-        ['Test Ambiguous', '30C', 10, 20],
+        [`Test MultiCol ${Date.now()}`, '30C', 10, 20],
       ];
       const ws = xlsx.utils.aoa_to_sheet(wsData);
       const wb = xlsx.utils.book_new();
@@ -467,11 +467,14 @@ describe('Pharmacy Portal & Super Admin Pharmacy Master Alignment Integration Su
       const res = await request(app)
         .post('/api/v1/pharmacy/medicines/import/preview')
         .set('Authorization', `Bearer ${pharmacyToken}`)
-        .attach('file', buf, 'ambiguous.xlsx');
+        .attach('file', buf, 'duplicate_cols.xlsx');
 
-      expect(res.status).toBe(400);
-      expect(res.body.success).toBe(false);
-      expect(res.body.message).toMatch(/Ambiguous headers: Multiple columns/);
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.detected_columns.quantity).toBe('Quantity');
+      expect(res.body.data.valid_items[0].quantity).toBe(10);
+      expect(res.body.data.warnings.length).toBeGreaterThan(0);
+      expect(res.body.data.warnings[0]).toMatch(/Multiple columns/);
     });
 
     test('6.5 Strictly excludes monetary columns (Amount, Rate, MRP, Purchase Price) from matching Quantity', async () => {
@@ -493,7 +496,7 @@ describe('Pharmacy Portal & Super Admin Pharmacy Master Alignment Integration Su
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data.detected_columns.quantity).toBeNull();
-      expect(res.body.data.valid_items[0].quantity).toBeNull();
+      expect(res.body.data.valid_items[0].quantity).toBe(0);
     });
   });
 
@@ -678,6 +681,239 @@ describe('Pharmacy Portal & Super Admin Pharmacy Master Alignment Integration Su
       expect(searchRes.status).toBe(200);
       expect(searchRes.body.data.length).toBe(1);
       expect(searchRes.body.data[0].strength).toBeNull();
+    });
+  });
+
+  describe('8. Part A — Delete Medicine Endpoint, Safety Checks & Branch Scoping', () => {
+    test('8.1 Unauthenticated or unauthorized role cannot delete a medicine', async () => {
+      const noAuth = await request(app).delete('/api/v1/pharmacy/medicines/1');
+      expect(noAuth.status).toBe(401);
+    });
+
+    test('8.2 Soft deletes medicine with no stock or history for both Super Admin and Pharmacy, preserves serial, logs audit, and hides from list', async () => {
+      const ts = Date.now();
+      for (const [label, token] of [['SA', adminToken], ['PHA', pharmacyToken]]) {
+        const medName = `Deletable_${label}_${ts}`;
+        const createRes = await request(app)
+          .post('/api/v1/pharmacy/medicines')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ medicine_name: medName });
+        expect(createRes.status).toBe(201);
+        const medId = createRes.body.data.id;
+        const serial = createRes.body.data.serial_number;
+
+        const delRes = await request(app)
+          .delete(`/api/v1/pharmacy/medicines/${medId}`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(delRes.status).toBe(200);
+        expect(delRes.body.success).toBe(true);
+
+        // Must disappear from formulary list & search
+        const listRes = await request(app)
+          .get(`/api/v1/pharmacy/medicines?search=${encodeURIComponent(medName)}`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(listRes.status).toBe(200);
+        expect(listRes.body.data.find((m) => m.id === medId)).toBeUndefined();
+
+        // DB row stays soft-deleted with serial preserved (never reused by next-serial)
+        const dbRow = await db.query(`SELECT status, serial_number FROM medicine_master WHERE id = $1`, [medId]);
+        expect(dbRow.rows[0].status).toBe('deleted');
+        expect(dbRow.rows[0].serial_number).toBe(serial);
+
+        const nextSerialRes = await request(app)
+          .get('/api/v1/pharmacy/medicines/next-serial')
+          .set('Authorization', `Bearer ${token}`);
+        expect(nextSerialRes.body.data.serial_number).not.toBe(serial);
+
+        // Verify audit log created (wait briefly for nextTick auditLogger)
+        await new Promise((r) => setTimeout(r, 80));
+        const auditRes = await db.query(
+          `SELECT * FROM audit_logs WHERE action = 'Delete Medicine Master Item' AND record_id = $1 ORDER BY id DESC LIMIT 1`,
+          [String(medId)]
+        );
+        expect(auditRes.rows.length).toBe(1);
+      }
+    });
+
+    test('8.3 Blocks deleting a medicine that has stock or transaction history', async () => {
+      const ts = Date.now();
+      const createRes = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: `HasStockMed_${ts}`, strength: '30C', quantity: 10 });
+      expect(createRes.status).toBe(201);
+      const medId = createRes.body.data.id;
+
+      const delRes = await request(app)
+        .delete(`/api/v1/pharmacy/medicines/${medId}`)
+        .set('Authorization', `Bearer ${pharmacyToken}`);
+      expect(delRes.status).toBe(409);
+      expect(delRes.body.success).toBe(false);
+      expect(delRes.body.message).toMatch(/stock\/transaction history/i);
+    });
+
+    test('8.4 Blocks Pharmacy user from deleting a medicine referenced in another branch', async () => {
+      const ts = Date.now();
+      // Create second branch if not present
+      const bCheck = await db.query(`SELECT branch_id FROM branches WHERE branch_id != 1 LIMIT 1`);
+      let otherBranchId;
+      if (bCheck.rows.length > 0) {
+        otherBranchId = bCheck.rows[0].branch_id;
+      } else {
+        const bIns = await db.query(
+          `INSERT INTO branches (branch_name, branch_code, status) VALUES ('Branch Two', 'BR002', 'active') RETURNING branch_id`
+        );
+        otherBranchId = bIns.rows[0].branch_id;
+      }
+
+      const medRes = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: `OtherBranchMed_${ts}`, strength: '1M' });
+      expect(medRes.status).toBe(201);
+      const medId = medRes.body.data.id;
+
+      await db.query(
+        `INSERT INTO medicine_stock (medicine_id, batch_number, expiry_date, quantity, branch_id)
+         VALUES ($1, $2, CURRENT_DATE + INTERVAL '1 year', 20, $3)`,
+        [medId, `OB-BAT-${ts}`, otherBranchId]
+      );
+
+      const delRes = await request(app)
+        .delete(`/api/v1/pharmacy/medicines/${medId}`)
+        .set('Authorization', `Bearer ${pharmacyToken}`);
+      expect(delRes.status).toBe(403);
+      expect(delRes.body.success).toBe(false);
+      expect(delRes.body.message).toMatch(/another branch/i);
+    });
+  });
+
+  describe('9. Part B — Flexible Headers, Optional Sl.No, CSV BOM, Multi-Row Header & Number Parsing', () => {
+    const xlsx = require('xlsx');
+
+    test('9.1 Accepts flexible headers ("Product Name", "Drugs", "Qty", "Sl.No", "Sr No") and ignores numeric Sl.No row counter', async () => {
+      const ts = Date.now();
+      for (const [label, token, headerSet] of [
+        ['SA', adminToken, ['Sl.No:', 'Product Name', 'Dilution', 'Opening Stock']],
+        ['PHA', pharmacyToken, ['Sr No', 'Drugs', 'Power', 'No of Units']]
+      ]) {
+        const med1 = `FlexHeader1_${label}_${ts}`;
+        const med2 = `FlexHeader2_${label}_${ts}`;
+        const ws = xlsx.utils.aoa_to_sheet([
+          ['', 'WeCare Formulary Export Banner (Title Row)', '', ''],
+          [],
+          headerSet,
+          ['1', med1, '200C', '1,000'],
+          ['2', med2, '', '']
+        ]);
+        const wb = xlsx.utils.book_new();
+        xlsx.utils.book_append_sheet(wb, ws, 'Sheet1');
+        const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+        const previewRes = await request(app)
+          .post('/api/v1/pharmacy/medicines/import/preview')
+          .set('Authorization', `Bearer ${token}`)
+          .attach('file', buf, `flex_${label}.xlsx`);
+
+        expect(previewRes.status).toBe(200);
+        expect(previewRes.body.data.valid_rows).toBe(2);
+        expect(previewRes.body.data.valid_items[0].quantity).toBe(1000);
+        expect(previewRes.body.data.valid_items[0].source_serial).toBeNull();
+        expect(previewRes.body.data.valid_items[1].quantity).toBe(0);
+
+        const confirmRes = await request(app)
+          .post('/api/v1/pharmacy/medicines/import/confirm')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            file_name: `flex_${label}.xlsx`,
+            items: previewRes.body.data.valid_items,
+            row_issues: previewRes.body.data.row_issues,
+            duplicate_rows: previewRes.body.data.duplicate_rows,
+            skipped_rows: previewRes.body.data.skipped_rows,
+            invalid_rows: previewRes.body.data.invalid_rows
+          });
+        expect(confirmRes.status).toBe(201);
+        expect(confirmRes.body.data.successfully_imported).toBe(2);
+        // Auto-generated MED-xxxxx serials (never numeric 1, 2)
+        expect(confirmRes.body.data.imported_medicines[0].serial_number).toMatch(/^MED-[0-9]{5}$/);
+        expect(confirmRes.body.data.imported_medicines[1].serial_number).toMatch(/^MED-[0-9]{5}$/);
+      }
+    });
+
+    test('9.2 Supports CSV with UTF-8 BOM, only Medicine Name column, and ignores unknown columns', async () => {
+      const ts = Date.now();
+      const csvText = `\uFEFF  Medicine_Name: , Unknown Col \nCSV_Remedy_${ts}, extra_ignored\nCSV_Remedy2_${ts}, ignored2\n`;
+      const buf = Buffer.from(csvText, 'utf8');
+
+      const previewRes = await request(app)
+        .post('/api/v1/pharmacy/medicines/import/preview')
+        .set('Authorization', `Bearer ${pharmacyToken}`)
+        .attach('file', buf, 'bom_only_name.csv');
+
+      expect(previewRes.status).toBe(200);
+      expect(previewRes.body.data.valid_rows).toBe(2);
+      expect(previewRes.body.data.detected_columns.serial).toBeNull();
+      expect(previewRes.body.data.detected_columns.potency).toBeNull();
+      expect(previewRes.body.data.detected_columns.quantity).toBeNull();
+
+      const confirmRes = await request(app)
+        .post('/api/v1/pharmacy/medicines/import/confirm')
+        .set('Authorization', `Bearer ${pharmacyToken}`)
+        .send({
+          file_name: 'bom_only_name.csv',
+          items: previewRes.body.data.valid_items,
+          row_issues: [],
+          invalid_rows: 0
+        });
+      expect(confirmRes.status).toBe(201);
+      expect(confirmRes.body.data.successfully_imported).toBe(2);
+    });
+
+    test('9.3 Honors valid new MED-xxxxx serial and skips already-existing MED-xxxxx serial without overwriting', async () => {
+      const ts = Date.now();
+      const existingRes = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: `ExistingSerialOwner_${ts}`, strength: '30C' });
+      const existingSerial = existingRes.body.data.serial_number;
+
+      const ws = xlsx.utils.aoa_to_sheet([
+        ['Serial Number', 'Medicine Name'],
+        [existingSerial, `ShouldBeSkipped_${ts}`],
+        [`MED-99${String(ts).slice(-4)}`, `ValidCustomSerial_${ts}`]
+      ]);
+      const wb = xlsx.utils.book_new();
+      xlsx.utils.book_append_sheet(wb, ws, 'Sheet1');
+      const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+      const previewRes = await request(app)
+        .post('/api/v1/pharmacy/medicines/import/preview')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .attach('file', buf, 'explicit_serials.xlsx');
+      expect(previewRes.status).toBe(200);
+      expect(previewRes.body.data.skipped_rows).toBe(1);
+      expect(previewRes.body.data.valid_rows).toBe(1);
+      expect(previewRes.body.data.skipped_items[0].reason).toMatch(/already exists/i);
+    });
+
+    test('9.4 Fails cleanly with accepted header names list when no column maps to Medicine Name', async () => {
+      const ws = xlsx.utils.aoa_to_sheet([
+        ['Sl.No', 'Potency', 'Qty'],
+        ['1', '30C', '10']
+      ]);
+      const wb = xlsx.utils.book_new();
+      xlsx.utils.book_append_sheet(wb, ws, 'BadHeaders');
+      const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+      const res = await request(app)
+        .post('/api/v1/pharmacy/medicines/import/preview')
+        .set('Authorization', `Bearer ${pharmacyToken}`)
+        .attach('file', buf, 'bad_headers.xlsx');
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.message).toMatch(/Accepted header names include/i);
+      expect(res.body.message).toMatch(/Product Name/);
     });
   });
 });

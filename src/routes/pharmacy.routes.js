@@ -54,6 +54,7 @@ router.get('/medicines', authorizeRoles('pharmacy', 'super_admin', 'doctor', 're
 router.get('/medicines/next-serial', authorizeRoles('pharmacy', 'super_admin', 'doctor', 'receptionist'), pharmacyController.getNextMedicineSerial);
 router.post('/medicines', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.createMedicine);
 router.put('/medicines/:id', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.updateMedicine);
+router.delete('/medicines/:id', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.deleteMedicine);
 router.get('/medicines/:id/stock', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.getMedicineStockDetail);
 
 // Medicine Formulary Excel Import (Strictly Super Admin Only)
