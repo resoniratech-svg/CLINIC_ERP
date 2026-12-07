@@ -1093,11 +1093,11 @@ async function createMedicine(req, res) {
       return res.status(400).json(formatResponse(false, null, 'Medicine Name is required'));
     }
 
-    const medStrength = (strength || potency || '').trim();
-    if (!medStrength) {
-      await client.query('ROLLBACK');
-      return res.status(400).json(formatResponse(false, null, 'Potency / Strength is required'));
-    }
+    const rawStrength = strength !== undefined && strength !== null
+      ? strength
+      : (potency !== undefined && potency !== null ? potency : '');
+    const trimmedStrength = String(rawStrength).trim();
+    const medStrength = trimmedStrength !== '' ? trimmedStrength : null;
 
     let numQty = null;
     if (quantity !== undefined && quantity !== null && quantity !== '') {
@@ -1108,16 +1108,16 @@ async function createMedicine(req, res) {
       }
     }
 
-    // Duplicate check: if duplicate exists, MERGE instead of erroring
+    // Duplicate check: if duplicate exists (treating NULL and "" strength identically), MERGE instead of erroring
     const dupCheck = await client.query(
       `SELECT id, serial_number, medicine_name, strength 
        FROM medicine_master 
-       WHERE LOWER(TRIM(medicine_name)) = LOWER(TRIM($1)) 
-         AND LOWER(TRIM(strength)) = LOWER(TRIM($2)) 
+       WHERE LOWER(REGEXP_REPLACE(TRIM(medicine_name), '\\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(TRIM($1), '\\s+', ' ', 'g'))
+         AND COALESCE(LOWER(TRIM(strength)), '') = LOWER(TRIM(COALESCE($2, '')))
          AND status != 'deleted'
        ORDER BY id ASC
        LIMIT 1`,
-      [medicine_name.trim(), medStrength]
+      [medicine_name.trim(), medStrength || '']
     );
 
     if (dupCheck.rows.length > 0) {
@@ -1173,9 +1173,10 @@ async function createMedicine(req, res) {
         newValue: mergedRecord 
       };
 
+      const strengthLabel = existingMed.strength ? ` (${existingMed.strength})` : '';
       const msg = numQty !== null && numQty > 0
-        ? `Medicine "${existingMed.medicine_name}" (${existingMed.strength}) already exists with Serial Number ${existingMed.serial_number}. Added ${numQty} to existing quantity (Total: ${totalQty}).`
-        : `Medicine "${existingMed.medicine_name}" (${existingMed.strength}) already exists with Serial Number ${existingMed.serial_number}. Formulary record moved to top.`;
+        ? `Medicine "${existingMed.medicine_name}"${strengthLabel} already exists with Serial Number ${existingMed.serial_number}. Added ${numQty} to existing quantity (Total: ${totalQty}).`
+        : `Medicine "${existingMed.medicine_name}"${strengthLabel} already exists with Serial Number ${existingMed.serial_number}. Formulary record moved to top.`;
 
       return res.status(200).json(formatResponse(true, mergedRecord, msg));
     }
@@ -1283,15 +1284,12 @@ async function updateMedicine(req, res) {
     const rawStrength = strength !== undefined ? strength : (potency !== undefined ? potency : current.strength);
 
     const newName = (rawName !== null && rawName !== undefined ? String(rawName).trim() : '');
-    const newStrength = (rawStrength !== null && rawStrength !== undefined ? String(rawStrength).trim() : '');
+    const trimmedStrength = (rawStrength !== null && rawStrength !== undefined ? String(rawStrength).trim() : '');
+    const newStrength = trimmedStrength !== '' ? trimmedStrength : null;
 
     if (!newName) {
       await client.query('ROLLBACK');
       return res.status(400).json(formatResponse(false, null, 'Medicine Name cannot be empty'));
-    }
-    if (!newStrength) {
-      await client.query('ROLLBACK');
-      return res.status(400).json(formatResponse(false, null, 'Potency / Strength cannot be empty'));
     }
 
     let parsedQty = undefined;
@@ -1307,19 +1305,19 @@ async function updateMedicine(req, res) {
     const branchId = req.user?.branch_id || 1;
     const userId = req.user?.user_id || 1;
 
-    // 2. Check collision with ANOTHER active medicine in the formulary (case-insensitive, normalized whitespace)
+    // 2. Check collision with ANOTHER active medicine in the formulary (case-insensitive, normalized whitespace, NULL == '')
     const collisionCheck = await client.query(
       `SELECT * FROM medicine_master 
        WHERE LOWER(REGEXP_REPLACE(TRIM(medicine_name), '\\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(TRIM($1), '\\s+', ' ', 'g')) 
          AND (
-           LOWER(REGEXP_REPLACE(TRIM(strength), '\\s+', '', 'g')) = LOWER(REGEXP_REPLACE(TRIM($2), '\\s+', '', 'g'))
-           OR LOWER(REGEXP_REPLACE(TRIM(strength), '\\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(TRIM($2), '\\s+', ' ', 'g'))
+           LOWER(REGEXP_REPLACE(TRIM(COALESCE(strength, '')), '\\s+', '', 'g')) = LOWER(REGEXP_REPLACE(TRIM($2), '\\s+', '', 'g'))
+           OR LOWER(REGEXP_REPLACE(TRIM(COALESCE(strength, '')), '\\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(TRIM($2), '\\s+', ' ', 'g'))
          )
          AND id != $3 
          AND status != 'deleted'
        ORDER BY id ASC
        LIMIT 1`,
-      [newName, newStrength, medId]
+      [newName, newStrength || '', medId]
     );
 
     // CASE A: COLLISION DETECTED -> MERGE CURRENT (SOURCE) INTO EXISTING TARGET
@@ -1447,10 +1445,11 @@ async function updateMedicine(req, res) {
         newValue: mergedResult 
       };
 
+      const targetStrengthLabel = targetMed.strength ? ` (${targetMed.strength})` : '';
       return res.json(formatResponse(
         true, 
         mergedResult, 
-        `Medicine merged into existing "${targetMed.medicine_name}" (${targetMed.strength}) with Serial Number ${targetMed.serial_number}. Records and quantities consolidated.`
+        `Medicine merged into existing "${targetMed.medicine_name}"${targetStrengthLabel} with Serial Number ${targetMed.serial_number}. Records and quantities consolidated.`
       ));
     }
 
@@ -1599,6 +1598,7 @@ const MEDICINE_IMPORT_ALIASES = {
   ],
   potency: [
     'potency', 'strength', 'potency / strength', 'potency/strength',
+    'potency optional', 'potency (optional)', 'strength optional', 'strength (optional)',
     'medicine potency', 'medicine strength', 'power', 'potency strength',
     'dosage', 'dose'
   ],
@@ -1671,10 +1671,10 @@ function resolveMedicineImportHeaders(rawHeaders) {
     }
   }
 
-  // Required columns check: Medicine Name and Potency
-  if (!detectedColumns.medicine_name || !detectedColumns.potency) {
+  // Required columns check: Medicine Name only (Potency / Strength is optional)
+  if (!detectedColumns.medicine_name) {
     return {
-      error: 'Required columns not found. Please provide Medicine Name and Potency.'
+      error: 'Required column not found. Please provide a Medicine Name column.'
     };
   }
 
@@ -1683,7 +1683,7 @@ function resolveMedicineImportHeaders(rawHeaders) {
     detectedColumns: {
       serial: detectedColumns.serial ? detectedColumns.serial[0] : null,
       medicine_name: detectedColumns.medicine_name[0],
-      potency: detectedColumns.potency[0],
+      potency: detectedColumns.potency ? detectedColumns.potency[0] : null,
       quantity: detectedColumns.quantity ? detectedColumns.quantity[0] : null
     },
     headerToField
@@ -1732,7 +1732,7 @@ function parseMedicineWorkbook(fileBuffer) {
 
   const serialIdx = serialCol ? headerNames.indexOf(serialCol) : -1;
   const medIdx = headerNames.indexOf(medCol);
-  const potIdx = headerNames.indexOf(potCol);
+  const potIdx = potCol ? headerNames.indexOf(potCol) : -1;
   const qtyIdx = qtyCol ? headerNames.indexOf(qtyCol) : -1;
 
   const dataRows = [];
@@ -1790,9 +1790,9 @@ async function previewMedicineImport(req, res) {
     const rowIssues = [];
     const validItemsMap = new Map();
 
-    // Load existing active medicines from DB
+    // Load existing active medicines from DB (treat NULL and '' strength identically)
     const dbMedsRes = await db.query(
-      `SELECT id, LOWER(TRIM(medicine_name)) as name, LOWER(TRIM(strength)) as strength, serial_number
+      `SELECT id, LOWER(REGEXP_REPLACE(TRIM(medicine_name), '\\s+', ' ', 'g')) as name, COALESCE(LOWER(TRIM(strength)), '') as strength, serial_number
        FROM medicine_master 
        WHERE status != 'deleted'`
     );
@@ -1803,15 +1803,16 @@ async function previewMedicineImport(req, res) {
 
     for (const item of dataRows) {
       const { rowNum, sourceSerial, medicineName, potency, quantityStr } = item;
+      const normalizedPotency = (potency || '').trim();
 
-      // 1. Missing Medicine Name
+      // 1. Missing Medicine Name (ONLY mandatory text field)
       if (!medicineName) {
         invalidRows++;
         rowIssues.push({
           row: rowNum,
           source_serial: sourceSerial || null,
           medicine_name: medicineName,
-          potency: potency,
+          potency: normalizedPotency || null,
           quantity: quantityStr,
           status: 'invalid',
           reason: 'Medicine Name is missing'
@@ -1819,22 +1820,7 @@ async function previewMedicineImport(req, res) {
         continue;
       }
 
-      // 2. Missing Potency
-      if (!potency) {
-        invalidRows++;
-        rowIssues.push({
-          row: rowNum,
-          source_serial: sourceSerial || null,
-          medicine_name: medicineName,
-          potency: potency,
-          quantity: quantityStr,
-          status: 'invalid',
-          reason: 'Potency is missing'
-        });
-        continue;
-      }
-
-      // 3. Validate Quantity if present
+      // 2. Validate Quantity if present
       let parsedQty = null;
       if (quantityStr !== '') {
         const num = Number(quantityStr);
@@ -1844,7 +1830,7 @@ async function previewMedicineImport(req, res) {
             row: rowNum,
             source_serial: sourceSerial || null,
             medicine_name: medicineName,
-            potency: potency,
+            potency: normalizedPotency || null,
             quantity: quantityStr,
             status: 'invalid',
             reason: num < 0
@@ -1856,9 +1842,10 @@ async function previewMedicineImport(req, res) {
         parsedQty = num;
       }
 
-      const medKey = `${medicineName.toLowerCase().trim()}|${potency.toLowerCase().trim()}`;
+      const normalizedNameKey = medicineName.toLowerCase().trim().replace(/\s+/g, ' ');
+      const medKey = `${normalizedNameKey}|${normalizedPotency.toLowerCase()}`;
 
-      // 4. Intra-file duplicate check: aggregate into first occurrence
+      // 3. Intra-file duplicate check: aggregate into first occurrence
       if (validItemsMap.has(medKey)) {
         const existingItem = validItemsMap.get(medKey);
         if (parsedQty !== null && parsedQty > 0) {
@@ -1869,7 +1856,7 @@ async function previewMedicineImport(req, res) {
           row: rowNum,
           source_serial: sourceSerial || null,
           medicine_name: medicineName,
-          potency: potency,
+          potency: normalizedPotency || null,
           quantity: parsedQty,
           status: 'duplicate',
           reason: `Aggregated with row ${existingItem.row} in file (combined total quantity: ${existingItem.quantity || 0})`
@@ -1877,7 +1864,7 @@ async function previewMedicineImport(req, res) {
         continue;
       }
 
-      // 5. Existing DB check: mark for merge or create
+      // 4. Existing DB check: mark for merge or create
       const dbMatch = existingDbMap.get(medKey);
       if (dbMatch) {
         mergedCount++;
@@ -1885,7 +1872,7 @@ async function previewMedicineImport(req, res) {
           row: rowNum,
           source_serial: sourceSerial || null,
           medicine_name: medicineName.trim(),
-          strength: potency.trim(),
+          strength: normalizedPotency || null,
           quantity: parsedQty,
           action: 'merge',
           existing_id: dbMatch.id,
@@ -1895,7 +1882,7 @@ async function previewMedicineImport(req, res) {
           row: rowNum,
           source_serial: sourceSerial || null,
           medicine_name: medicineName,
-          potency: potency,
+          potency: normalizedPotency || null,
           quantity: parsedQty,
           status: 'will_merge',
           reason: `Matches existing formulary item (${dbMatch.serial_number}). Stock will be merged.`
@@ -1906,7 +1893,7 @@ async function previewMedicineImport(req, res) {
           row: rowNum,
           source_serial: sourceSerial || null,
           medicine_name: medicineName.trim(),
-          strength: potency.trim(),
+          strength: normalizedPotency || null,
           quantity: parsedQty,
           action: 'create'
         });
@@ -1926,7 +1913,7 @@ async function previewMedicineImport(req, res) {
       detected_columns: {
         serial: headerResolution.detectedColumns.serial || null,
         medicine_name: headerResolution.detectedColumns.medicine_name,
-        potency: headerResolution.detectedColumns.potency,
+        potency: headerResolution.detectedColumns.potency || null,
         quantity: headerResolution.detectedColumns.quantity || null
       },
       row_issues: rowIssues,
@@ -1964,9 +1951,10 @@ async function confirmMedicineImport(req, res) {
 
       for (const itm of dataRows) {
         const { rowNum, sourceSerial, medicineName, potency, quantityStr } = itm;
-        if (!medicineName || !potency) {
+        const normalizedPotency = (potency || '').trim();
+        if (!medicineName) {
           initialInvalidCount++;
-          rowIssues.push({ row: rowNum, reason: 'Medicine Name or Potency missing' });
+          rowIssues.push({ row: rowNum, reason: 'Medicine Name is missing' });
           continue;
         }
         let pQty = null;
@@ -1979,7 +1967,7 @@ async function confirmMedicineImport(req, res) {
           }
           pQty = num;
         }
-        const k = `${medicineName.toLowerCase().trim()}|${potency.toLowerCase().trim()}`;
+        const k = `${medicineName.toLowerCase().trim().replace(/\s+/g, ' ')}|${normalizedPotency.toLowerCase()}`;
         if (inMemMap.has(k)) {
           const prev = inMemMap.get(k);
           if (pQty !== null && pQty > 0) {
@@ -1991,7 +1979,7 @@ async function confirmMedicineImport(req, res) {
           row: rowNum,
           source_serial: sourceSerial || null,
           medicine_name: medicineName.trim(),
-          strength: potency.trim(),
+          strength: normalizedPotency || null,
           quantity: pQty
         });
       }
@@ -2010,9 +1998,9 @@ async function confirmMedicineImport(req, res) {
 
     await client.query('BEGIN');
 
-    // Fetch existing medicines in DB inside transaction
+    // Fetch existing medicines in DB inside transaction (treat NULL and '' strength identically)
     const currentDbRes = await client.query(
-      `SELECT id, LOWER(TRIM(medicine_name)) as name, LOWER(TRIM(strength)) as strength, serial_number
+      `SELECT id, LOWER(REGEXP_REPLACE(TRIM(medicine_name), '\\s+', ' ', 'g')) as name, COALESCE(LOWER(TRIM(strength)), '') as strength, serial_number
        FROM medicine_master
        WHERE status != 'deleted'`
     );
@@ -2030,19 +2018,23 @@ async function confirmMedicineImport(req, res) {
 
     for (const item of itemsToImport) {
       const medName = String(item.medicine_name || '').trim();
-      const potency = String(item.strength || item.potency || '').trim();
+      const rawPotency = item.strength !== undefined && item.strength !== null
+        ? item.strength
+        : (item.potency !== undefined && item.potency !== null ? item.potency : '');
+      const potency = String(rawPotency).trim();
+      const potencyOrNull = potency !== '' ? potency : null;
       const qty = item.quantity !== undefined && item.quantity !== null && item.quantity !== ''
         ? parseInt(item.quantity, 10)
         : null;
 
-      if (!medName || !potency) {
+      if (!medName) {
         invalidCount++;
         details.push({
           row: item.row,
           medicine_name: medName,
-          potency: potency,
+          potency: potencyOrNull,
           status: 'invalid',
-          reason: 'Missing medicine name or potency'
+          reason: 'Missing medicine name'
         });
         continue;
       }
@@ -2052,14 +2044,14 @@ async function confirmMedicineImport(req, res) {
         details.push({
           row: item.row,
           medicine_name: medName,
-          potency: potency,
+          potency: potencyOrNull,
           status: 'invalid',
           reason: 'Invalid quantity'
         });
         continue;
       }
 
-      const key = `${medName.toLowerCase()}|${potency.toLowerCase()}`;
+      const key = `${medName.toLowerCase().replace(/\s+/g, ' ')}|${potency.toLowerCase()}`;
       const existingMatch = activeDbMap.get(key);
 
       // CASE 1: MATCHES EXISTING DB MEDICINE -> MERGE STOCK & TOUCH TIMESTAMP
@@ -2093,7 +2085,7 @@ async function confirmMedicineImport(req, res) {
           row: item.row,
           source_serial: item.source_serial || null,
           medicine_name: medName,
-          potency: potency,
+          potency: potencyOrNull,
           serial_number: existingMatch.serial_number,
           quantity: qty,
           status: 'merged',
@@ -2110,7 +2102,7 @@ async function confirmMedicineImport(req, res) {
           serial_number, medicine_name, generic_name, medicine_type, strength, unit, category, manufacturer, reorder_level, status, updated_at
         ) VALUES ($1, $2, null, 'dilution', $3, 'pcs', 'General', null, 10, 'active', now())
         RETURNING *
-      `, [serialNumber, medName, potency]);
+      `, [serialNumber, medName, potencyOrNull]);
 
       const createdMed = insRes.rows[0];
       activeDbMap.set(key, createdMed);
@@ -2143,7 +2135,7 @@ async function confirmMedicineImport(req, res) {
         row: item.row,
         source_serial: item.source_serial || null,
         medicine_name: medName,
-        potency: potency,
+        potency: potencyOrNull,
         serial_number: serialNumber,
         quantity: qty,
         status: 'imported'
@@ -2318,7 +2310,8 @@ async function previewStockImport(req, res) {
       const r = rows[i];
       const rowNum = i + 1;
       const medName = r['Medicine Name'] || r['medicine_name'] || r['Drug Name'];
-      const potency = r['Potency'] || r['strength'] || r['Potency / Strength'] || 'Default';
+      const rawPotency = r['Potency'] || r['strength'] || r['Potency / Strength'] || '';
+      const potency = String(rawPotency).trim() || null;
       const batchNo = r['Batch Number'] || r['batch_number'] || r['Batch'];
       const mDateStr = r['Manufacture Date'] || r['manufacture_date'];
       const eDateStr = r['Expiry Date'] || r['expiry_date'];
@@ -2423,7 +2416,8 @@ async function confirmStockImport(req, res) {
       const r = rows[i];
       const rowNum = i + 1;
       const medName = r['Medicine Name'] || r['medicine_name'] || r['Drug Name'];
-      const potency = r['Potency'] || r['strength'] || r['Potency / Strength'] || 'Default';
+      const rawPotency = r['Potency'] || r['strength'] || r['Potency / Strength'] || '';
+      const potency = String(rawPotency).trim() || null;
       const batchNo = r['Batch Number'] || r['batch_number'] || r['Batch'];
       const mDateStr = r['Manufacture Date'] || r['manufacture_date'];
       const eDateStr = r['Expiry Date'] || r['expiry_date'];

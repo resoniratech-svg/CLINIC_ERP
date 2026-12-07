@@ -14,6 +14,11 @@ END $$;
 UPDATE medicine_master SET updated_at = COALESCE(created_at, NOW()) WHERE updated_at IS NULL;
 
 -- 3. Unique partial index to guarantee single active record per (normalized name + strength)
+-- Uses COALESCE on strength so NULL and empty strings are treated identically
+DROP INDEX IF EXISTS idx_medicine_master_name_strength_active;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_medicine_master_name_strength_active 
-ON medicine_master(LOWER(TRIM(medicine_name)), LOWER(TRIM(strength))) 
+ON medicine_master(
+  LOWER(REGEXP_REPLACE(TRIM(medicine_name), '\s+', ' ', 'g')),
+  COALESCE(LOWER(TRIM(strength)), '')
+) 
 WHERE status != 'deleted';

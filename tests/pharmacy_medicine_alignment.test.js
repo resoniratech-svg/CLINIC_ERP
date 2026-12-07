@@ -85,12 +85,17 @@ describe('Pharmacy Portal & Super Admin Pharmacy Master Alignment Integration Su
       expect(res2.status).toBe(400);
     });
 
-    test('2.2 Rejects empty or whitespace-only strength/potency', async () => {
+    test('2.2 Accepts empty or whitespace-only strength/potency and normalizes to null', async () => {
+      const uniqueName = `Bryonia OptionalPotency ${Date.now()}`;
       const res = await request(app)
         .post('/api/v1/pharmacy/medicines')
         .set('Authorization', `Bearer ${pharmacyToken}`)
-        .send({ medicine_name: 'Bryonia Alba', strength: '  ' });
-      expect(res.status).toBe(400);
+        .send({ medicine_name: uniqueName, strength: '  ' });
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.medicine_name).toBe(uniqueName);
+      expect(res.body.data.strength).toBeNull();
+      expect(res.body.data.serial_number).toMatch(/^MED-[0-9]{5}$/);
     });
 
     test('2.3 Rejects negative or invalid numeric quantity', async () => {
@@ -489,6 +494,190 @@ describe('Pharmacy Portal & Super Admin Pharmacy Master Alignment Integration Su
       expect(res.body.success).toBe(true);
       expect(res.body.data.detected_columns.quantity).toBeNull();
       expect(res.body.data.valid_items[0].quantity).toBeNull();
+    });
+  });
+
+  describe('7. Optional Potency / Strength End-to-End Scenarios (Super Admin & Pharmacy Portals)', () => {
+    const xlsx = require('xlsx');
+
+    test('7.1 Manual add with name only (no potency, no quantity) works in both portals and merges duplicates when potency is empty', async () => {
+      const ts = Date.now();
+      const adminMedName = `SA NameOnly ${ts}`;
+      const phaMedName = `Pha NameOnly ${ts}`;
+
+      // Super Admin manual add (name only)
+      const saCreate = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: adminMedName });
+      expect(saCreate.status).toBe(201);
+      expect(saCreate.body.data.medicine_name).toBe(adminMedName);
+      expect(saCreate.body.data.strength).toBeNull();
+      expect(saCreate.body.data.serial_number).toMatch(/^MED-[0-9]{5}$/);
+
+      // Duplicate check: adding same name with whitespace potency merges instead of creating duplicate
+      const saDup = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: `  ${adminMedName.toLowerCase()}  `, strength: '   ', quantity: 15 });
+      expect(saDup.status).toBe(200);
+      expect(saDup.body.data.merged).toBe(true);
+      expect(saDup.body.data.serial_number).toBe(saCreate.body.data.serial_number);
+      expect(saDup.body.data.quantity).toBe(15);
+
+      // Pharmacy manual add (name only)
+      const phaCreate = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${pharmacyToken}`)
+        .send({ medicine_name: phaMedName, strength: null });
+      expect(phaCreate.status).toBe(201);
+      expect(phaCreate.body.data.strength).toBeNull();
+      expect(phaCreate.body.data.serial_number).toMatch(/^MED-[0-9]{5}$/);
+    });
+
+    test('7.2 Manual add with name + potency continues to work and stays distinct from empty-potency entry', async () => {
+      const ts = Date.now();
+      const baseName = `Calendula Mix ${ts}`;
+
+      const noPotRes = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${pharmacyToken}`)
+        .send({ medicine_name: baseName });
+      expect(noPotRes.status).toBe(201);
+      expect(noPotRes.body.data.strength).toBeNull();
+
+      const withPotRes = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: baseName, strength: 'Q' });
+      expect(withPotRes.status).toBe(201);
+      expect(withPotRes.body.data.strength).toBe('Q');
+      expect(withPotRes.body.data.serial_number).not.toBe(noPotRes.body.data.serial_number);
+    });
+
+    test('7.3 Excel upload with Potency column present but blank succeeds for both Super Admin and Pharmacy', async () => {
+      const ts = Date.now();
+      for (const [label, token] of [['SA', adminToken], ['PHA', pharmacyToken]]) {
+        const medName = `BlankPotExcel_${label}_${ts}`;
+        const ws = xlsx.utils.aoa_to_sheet([
+          ['Sl.No', 'Medicine Name', 'Potency', 'Quantity'],
+          ['1', medName, '', 12],
+          ['2', `${medName}_NoQty`, '   ', '']
+        ]);
+        const wb = xlsx.utils.book_new();
+        xlsx.utils.book_append_sheet(wb, ws, 'Formulary');
+        const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+        const previewRes = await request(app)
+          .post('/api/v1/pharmacy/medicines/import/preview')
+          .set('Authorization', `Bearer ${token}`)
+          .attach('file', buf, 'blank_potency.xlsx');
+        expect(previewRes.status).toBe(200);
+        expect(previewRes.body.data.valid_rows).toBe(2);
+        expect(previewRes.body.data.invalid_rows).toBe(0);
+        expect(previewRes.body.data.detected_columns.potency).toBe('Potency');
+
+        const confirmRes = await request(app)
+          .post('/api/v1/pharmacy/medicines/import/confirm')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            file_name: 'blank_potency.xlsx',
+            items: previewRes.body.data.valid_items,
+            row_issues: previewRes.body.data.row_issues,
+            duplicate_rows: previewRes.body.data.duplicate_rows,
+            invalid_rows: previewRes.body.data.invalid_rows
+          });
+        expect(confirmRes.status).toBe(201);
+        expect(confirmRes.body.data.successfully_imported).toBe(2);
+        expect(confirmRes.body.data.imported_medicines[0].strength).toBeNull();
+      }
+    });
+
+    test('7.4 Excel upload with NO Potency column at all succeeds for both Super Admin and Pharmacy', async () => {
+      const ts = Date.now();
+      for (const [label, token] of [['SA', adminToken], ['PHA', pharmacyToken]]) {
+        const medName = `NoPotCol_${label}_${ts}`;
+        const ws = xlsx.utils.aoa_to_sheet([
+          ['Medicine Name', 'Quantity'],
+          [medName, 25],
+          [`${medName}_Only`, '']
+        ]);
+        const wb = xlsx.utils.book_new();
+        xlsx.utils.book_append_sheet(wb, ws, 'Formulary');
+        const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+        const previewRes = await request(app)
+          .post('/api/v1/pharmacy/medicines/import/preview')
+          .set('Authorization', `Bearer ${token}`)
+          .attach('file', buf, 'no_potency_col.xlsx');
+        expect(previewRes.status).toBe(200);
+        expect(previewRes.body.data.valid_rows).toBe(2);
+        expect(previewRes.body.data.invalid_rows).toBe(0);
+        expect(previewRes.body.data.detected_columns.potency).toBeNull();
+
+        const confirmRes = await request(app)
+          .post('/api/v1/pharmacy/medicines/import/confirm')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            file_name: 'no_potency_col.xlsx',
+            items: previewRes.body.data.valid_items,
+            row_issues: previewRes.body.data.row_issues,
+            duplicate_rows: previewRes.body.data.duplicate_rows,
+            invalid_rows: previewRes.body.data.invalid_rows
+          });
+        expect(confirmRes.status).toBe(201);
+        expect(confirmRes.body.data.successfully_imported).toBe(2);
+      }
+    });
+
+    test('7.5 Excel upload rejects rows missing Medicine Name with a clear error even without Potency column', async () => {
+      const ts = Date.now();
+      const ws = xlsx.utils.aoa_to_sheet([
+        ['Medicine Name', 'Quantity'],
+        ['', 10],
+        [`ValidRow_${ts}`, 5]
+      ]);
+      const wb = xlsx.utils.book_new();
+      xlsx.utils.book_append_sheet(wb, ws, 'Formulary');
+      const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+      const previewRes = await request(app)
+        .post('/api/v1/pharmacy/medicines/import/preview')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .attach('file', buf, 'missing_name.xlsx');
+      expect(previewRes.status).toBe(200);
+      expect(previewRes.body.data.valid_rows).toBe(1);
+      expect(previewRes.body.data.invalid_rows).toBe(1);
+      expect(previewRes.body.data.row_issues[0].reason).toBe('Medicine Name is missing');
+    });
+
+    test('7.6 Existing medicines display, search, and edit cleanly (including clearing or updating potency)', async () => {
+      const ts = Date.now();
+      const name = `EditableMed ${ts}`;
+      const createRes = await request(app)
+        .post('/api/v1/pharmacy/medicines')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ medicine_name: name, strength: '30C', quantity: 10 });
+      expect(createRes.status).toBe(201);
+      const id = createRes.body.data.id;
+      const serial = createRes.body.data.serial_number;
+
+      // Edit potency to empty (null)
+      const clearRes = await request(app)
+        .put(`/api/v1/pharmacy/medicines/${id}`)
+        .set('Authorization', `Bearer ${pharmacyToken}`)
+        .send({ medicine_name: name, strength: '' });
+      expect(clearRes.status).toBe(200);
+      expect(clearRes.body.data.strength).toBeNull();
+      expect(clearRes.body.data.serial_number).toBe(serial);
+
+      // Search by name & serial still returns it
+      const searchRes = await request(app)
+        .get(`/api/v1/pharmacy/medicines?search=${encodeURIComponent(serial)}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.data.length).toBe(1);
+      expect(searchRes.body.data[0].strength).toBeNull();
     });
   });
 });
