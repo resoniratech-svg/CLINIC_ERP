@@ -7,6 +7,23 @@ const {
   parseMedicineWorkbook
 } = require('../utils/medicineImportParser');
 
+// Branch scoping helper for Pharmacy endpoints
+function isPharmacyCrossBranchForbidden(req, resourceBranchId) {
+  if (!req.user || req.user.role === 'super_admin') return false;
+  const userBranchId = Number(req.user.branch_id || 1);
+  const targetBranchId = Number(resourceBranchId || 1);
+  return userBranchId !== targetBranchId;
+}
+
+function getEffectiveBranchId(req, fallbackBranchId = 1) {
+  if (req.user?.role === 'super_admin') {
+    const queryBranch = parseInt(req.query?.branch_id || req.body?.branch_id, 10);
+    if (queryBranch && !isNaN(queryBranch)) return queryBranch;
+    return Number(fallbackBranchId || req.user?.branch_id || 1);
+  }
+  return Number(req.user?.branch_id || fallbackBranchId || 1);
+}
+
 // -------------------------------------------------------------
 // Prohibited Action Blockers
 // -------------------------------------------------------------
@@ -222,24 +239,30 @@ async function getPrescriptionQueue(req, res) {
 
 async function processPrescription(req, res) {
   try {
-    const rxId = parseInt(req.params.id);
+    const rxId = parseInt(req.params.id, 10);
+    if (!rxId || isNaN(rxId)) {
+      return res.status(400).json(formatResponse(false, null, 'Valid prescription ID is required'));
+    }
 
     const rxRes = await db.query(`
       SELECT p.id as prescription_id, p.patient_id, p.doctor_id, p.appointment_id, p.package_id, p.created_at,
+             COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id,
              COALESCE(p.pharmacy_status, 'pending'::pharmacy_status_enum) as pharmacy_status,
-             pt.full_name as patient_name, pt.mobile_number, pt.age, pt.gender,
+             pt.full_name as patient_name, pt.registration_id, pt.mobile_number, pt.age, pt.gender,
              COALESCE(u.full_name, 'PRO Desk') as doctor_name,
              a.appointment_date, COALESCE(a.status, 'pro_completed') as appointment_status,
-             b.status as bill_status, b.final_amount,
-             pkg.package_name
+             b.bill_id, b.bill_number, b.status as bill_status, b.final_amount,
+             pkg.package_name, pkg.payment_status as package_payment_status
       FROM prescriptions p
       LEFT JOIN appointments a ON p.appointment_id = a.appointment_id
       JOIN patients pt ON p.patient_id = pt.patient_id
       LEFT JOIN doctors d ON p.doctor_id = d.doctor_id
       LEFT JOIN users u ON d.user_id = u.user_id
       LEFT JOIN packages pkg ON p.package_id = pkg.package_id
-      LEFT JOIN bills b ON p.patient_id = b.patient_id AND (b.bill_type = 'treatment' OR b.package_id = p.package_id)
+      LEFT JOIN bills b ON p.patient_id = b.patient_id AND (b.bill_type IN ('treatment', 'package') OR b.package_id = p.package_id) AND COALESCE(b.status::text, '') NOT IN ('refunded', 'cancelled')
       WHERE p.id = $1
+      ORDER BY b.bill_id DESC NULLS LAST
+      LIMIT 1
     `, [rxId]);
 
     if (rxRes.rows.length === 0) {
@@ -247,17 +270,53 @@ async function processPrescription(req, res) {
     }
 
     const rx = rxRes.rows[0];
+    if (isPharmacyCrossBranchForbidden(req, rx.resolved_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access prescription from another branch'));
+    }
 
     // Gating check: PRO completion required for consultation prescriptions; package prescriptions are immediately eligible
     if (rx.appointment_status !== 'pro_completed' && !rx.package_id) {
       return res.status(403).json(formatResponse(false, null, 'Forbidden: Prescription cannot be processed prior to PRO completed status'));
     }
 
+    // Compute read-only billing/due summary for display (never blocks Pharmacy partial-payment dispensing)
+    let resolvedPaymentStatus = 'paid';
+    let dueAmount = 0;
+    let paidAmount = 0;
+
+    if (rx.package_id && rx.package_payment_status) {
+      resolvedPaymentStatus = rx.package_payment_status === 'paid' ? 'paid' : rx.package_payment_status === 'partially_paid' ? 'partially_paid' : 'pending';
+    } else if (rx.bill_id) {
+      const payRes = await db.query(`
+        SELECT
+          GREATEST(0,
+            COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = $1 AND py.status = 'success'), 0) -
+            COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = $1), 0)
+          ) as net_paid,
+          COALESCE((SELECT due_amount FROM due_patients WHERE bill_id = $1 AND due_amount > 0 AND COALESCE(status, '') != 'paid' ORDER BY id DESC LIMIT 1), 0) as open_due
+      `, [rx.bill_id]);
+      paidAmount = parseFloat(payRes.rows[0]?.net_paid || 0);
+      const finalAmt = parseFloat(rx.final_amount || 0);
+      const calcDue = Math.max(0, Number((finalAmt - paidAmount).toFixed(2)));
+      dueAmount = Math.max(calcDue, parseFloat(payRes.rows[0]?.open_due || 0));
+
+      if (paidAmount >= finalAmt && finalAmt > 0 && dueAmount <= 0.01) {
+        resolvedPaymentStatus = 'paid';
+      } else if (paidAmount > 0 && dueAmount > 0.01) {
+        resolvedPaymentStatus = 'partially_paid';
+      } else if (dueAmount > 0.01) {
+        resolvedPaymentStatus = 'due';
+      } else {
+        resolvedPaymentStatus = rx.bill_status === 'created' ? 'paid' : (rx.bill_status || 'paid');
+      }
+    }
+
     // Note: Fetching/viewing a prescription must NEVER mutate its status. Status remains strictly unchanged on GET.
 
-    // Get items
+    // Get items with open clarifications count per item
     const itemsRes = await db.query(`
-      SELECT pi.*, mm.medicine_name, mm.generic_name, mm.strength as potency, mm.unit
+      SELECT pi.*, mm.medicine_name, mm.generic_name, mm.strength as potency, mm.unit,
+             (SELECT COUNT(*) FROM prescription_clarifications pc WHERE pc.prescription_item_id = pi.id AND pc.status = 'open') as open_clarifications_count
       FROM prescription_items pi
       JOIN medicine_master mm ON pi.medicine_id = mm.id
       WHERE pi.prescription_id = $1
@@ -265,10 +324,17 @@ async function processPrescription(req, res) {
     `, [rxId]);
 
     return res.json(formatResponse(true, {
-      prescription: rx,
+      prescription: {
+        ...rx,
+        payment_status: resolvedPaymentStatus,
+        due_amount: dueAmount,
+        paid_amount: paidAmount
+      },
       items: itemsRes.rows,
       pro_status: 'completed',
-      payment_status: rx.bill_status === 'created' ? 'paid' : (rx.bill_status || 'paid')
+      payment_status: resolvedPaymentStatus,
+      due_amount: dueAmount,
+      paid_amount: paidAmount
     }, 'Prescription processed details retrieved successfully'));
   } catch (err) {
     console.error('processPrescription error:', err);
@@ -292,13 +358,23 @@ async function modifyPrescriptionItemDays(req, res) {
 
     await client.query('BEGIN');
 
-    const itemRes = await client.query(`SELECT * FROM prescription_items WHERE id = $1`, [itemId]);
+    const itemRes = await client.query(`
+      SELECT pi.*, COALESCE(p.branch_id, pt.branch_id, 1) as rx_branch_id
+      FROM prescription_items pi
+      JOIN prescriptions p ON pi.prescription_id = p.id
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      WHERE pi.id = $1
+    `, [itemId]);
     if (itemRes.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json(formatResponse(false, null, 'Prescription item not found'));
     }
 
     const item = itemRes.rows[0];
+    if (isPharmacyCrossBranchForbidden(req, item.rx_branch_id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot modify prescription item from another branch'));
+    }
     const origDays = item.duration_days || Math.max(1, Math.round(item.quantity / 2));
     const newDays = parseInt(modified_days);
 
@@ -385,8 +461,20 @@ function isBatchExpired(expiryDate) {
 
 async function checkPrescriptionStock(req, res) {
   try {
-    const rxId = parseInt(req.params.id);
-    const branchId = req.user.branch_id || 1;
+    const rxId = parseInt(req.params.id, 10);
+    const rxCheck = await db.query(`
+      SELECT p.id, COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id
+      FROM prescriptions p
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      WHERE p.id = $1
+    `, [rxId]);
+    if (rxCheck.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Prescription not found'));
+    }
+    if (isPharmacyCrossBranchForbidden(req, rxCheck.rows[0].resolved_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot check stock for prescription from another branch'));
+    }
+    const branchId = getEffectiveBranchId(req, rxCheck.rows[0].resolved_branch_id);
 
     const itemsRes = await db.query(`
       SELECT pi.*, mm.medicine_name, mm.generic_name, mm.strength as potency
@@ -398,18 +486,30 @@ async function checkPrescriptionStock(req, res) {
 
     const results = [];
     for (const item of itemsRes.rows) {
-      // Sum non-expired, positive stock quantity in this branch
+      // Aggregate both non-expired positive stock and expired positive stock in this branch
       const stockSumRes = await db.query(`
-        SELECT COALESCE(SUM(quantity), 0) as avail_qty
+        SELECT
+          COALESCE(SUM(quantity) FILTER (WHERE expiry_date >= CURRENT_DATE AND quantity > 0), 0) as avail_qty,
+          COALESCE(SUM(quantity) FILTER (WHERE expiry_date < CURRENT_DATE AND quantity > 0), 0) as expired_qty,
+          COUNT(*) as total_batches_count
         FROM medicine_stock
-        WHERE medicine_id = $1 AND branch_id = $2 AND expiry_date >= CURRENT_DATE AND quantity > 0
+        WHERE medicine_id = $1 AND branch_id = $2
       `, [item.medicine_id, branchId]);
 
-      const availQty = parseInt(stockSumRes.rows[0].avail_qty);
-      const reqQty = item.quantity;
+      const availQty = parseInt(stockSumRes.rows[0].avail_qty, 10);
+      const expiredQty = parseInt(stockSumRes.rows[0].expired_qty, 10);
+      const totalBatchesCount = parseInt(stockSumRes.rows[0].total_batches_count, 10);
+      const alreadyDispensed = item.dispense_status === 'dispensed'
+        ? item.quantity
+        : item.dispense_status === 'partially_dispensed'
+        ? parseInt(item.dispensed_quantity || 0, 10)
+        : 0;
+      const remainingReqQty = Math.max(0, item.quantity - alreadyDispensed);
+      const targetCheckQty = item.dispense_status === 'partially_dispensed' ? remainingReqQty : item.quantity;
+
       let status = 'available';
       if (availQty === 0) status = 'out_of_stock';
-      else if (availQty < reqQty) status = 'partially_available';
+      else if (availQty < targetCheckQty) status = 'partially_available';
 
       // Check selected batch if present
       let selectedBatch = null;
@@ -436,8 +536,11 @@ async function checkPrescriptionStock(req, res) {
         medicine_id: item.medicine_id,
         medicine_name: item.medicine_name,
         potency: item.potency,
-        required_quantity: reqQty,
+        required_quantity: item.quantity,
+        remaining_required_quantity: remainingReqQty,
         available_quantity: availQty,
+        expired_quantity: expiredQty,
+        total_batches_count: totalBatchesCount,
         status,
         selected_batch: selectedBatch
       });
@@ -452,8 +555,8 @@ async function checkPrescriptionStock(req, res) {
 
 async function getMedicineBatches(req, res) {
   try {
-    const medicineId = parseInt(req.params.id);
-    const branchId = req.user.branch_id || 1;
+    const medicineId = parseInt(req.params.id, 10);
+    const branchId = getEffectiveBranchId(req, 1);
 
     // FEFO: Order by expiry_date ASC
     const result = await db.query(`
@@ -473,20 +576,31 @@ async function getMedicineBatches(req, res) {
 
 async function selectBatch(req, res) {
   try {
-    const itemId = parseInt(req.params.item_id);
-    const branchId = req.user.branch_id || 1;
+    const itemId = parseInt(req.params.item_id, 10);
     const stock_id = req.body.stock_id || req.body.selected_batch_id || req.body.batch_id;
     const dispensed_quantity = req.body.dispensed_quantity || req.body.dispense_quantity;
+    const override = Boolean(req.body.override);
+    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
 
     if (!stock_id) {
       return res.status(400).json(formatResponse(false, null, 'stock_id (or selected_batch_id) is required'));
     }
 
-    const itemRes = await db.query(`SELECT * FROM prescription_items WHERE id = $1`, [itemId]);
+    const itemRes = await db.query(`
+      SELECT pi.*, COALESCE(p.branch_id, pt.branch_id, 1) as rx_branch_id
+      FROM prescription_items pi
+      JOIN prescriptions p ON pi.prescription_id = p.id
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      WHERE pi.id = $1
+    `, [itemId]);
     if (itemRes.rows.length === 0) {
       return res.status(404).json(formatResponse(false, null, 'Prescription item not found'));
     }
     const item = itemRes.rows[0];
+    if (isPharmacyCrossBranchForbidden(req, item.rx_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot modify batch for prescription from another branch'));
+    }
+    const branchId = getEffectiveBranchId(req, item.rx_branch_id);
 
     const stockRes = await db.query(`SELECT * FROM medicine_stock WHERE id = $1`, [stock_id]);
     if (stockRes.rows.length === 0) {
@@ -510,11 +624,57 @@ async function selectBatch(req, res) {
       return res.status(422).json(formatResponse(false, null, 'Cannot select expired or zero-quantity stock batch for dispensing'));
     }
 
+    // Enforce FEFO override permission: skipping an earlier-expiry usable batch requires Super Admin + reason
+    const earliestRes = await db.query(`
+      SELECT id, batch_number, expiry_date
+      FROM medicine_stock
+      WHERE medicine_id = $1 AND branch_id = $2 AND quantity > 0 AND expiry_date >= CURRENT_DATE
+      ORDER BY expiry_date ASC
+      LIMIT 1
+    `, [item.medicine_id, branchId]);
+    const earliestBatch = earliestRes.rows[0] || null;
+    const isSkippingEarlierFefo = Boolean(
+      earliestBatch &&
+      earliestBatch.id !== stock.id &&
+      new Date(stock.expiry_date) > new Date(earliestBatch.expiry_date)
+    );
+
+    if (override || isSkippingEarlierFefo) {
+      if (req.user.role !== 'super_admin') {
+        return res.status(403).json(formatResponse(false, null, 'Forbidden: Manual FEFO batch override requires Super Admin authorization'));
+      }
+      if (!reason) {
+        return res.status(400).json(formatResponse(false, null, 'Reason is required when overriding FEFO batch selection'));
+      }
+    }
+
     const result = await db.query(`
       UPDATE prescription_items
-      SET selected_batch_id = $1, dispense_status = 'available', dispensed_quantity = COALESCE($2, quantity)
+      SET selected_batch_id = $1,
+          dispense_status = CASE WHEN dispense_status IN ('dispensed', 'partially_dispensed') THEN dispense_status ELSE 'available' END,
+          dispensed_quantity = CASE WHEN dispense_status = 'partially_dispensed' THEN dispensed_quantity ELSE COALESCE($2, quantity) END
       WHERE id = $3 RETURNING *
     `, [stock.id, dispensed_quantity || null, itemId]);
+
+    if (override || isSkippingEarlierFefo) {
+      res.locals.auditEntry = {
+        module: 'Pharmacy FEFO Override',
+        action: 'Override Batch Selection',
+        recordId: itemId,
+        oldValue: {
+          prescription_id: item.prescription_id,
+          previous_batch_id: item.selected_batch_id,
+          fefo_recommended_batch_id: earliestBatch?.id || null,
+          fefo_recommended_batch_number: earliestBatch?.batch_number || null
+        },
+        newValue: {
+          selected_batch_id: stock.id,
+          batch_number: stock.batch_number,
+          expiry_date: stock.expiry_date
+        },
+        remarks: reason
+      };
+    }
 
     return res.json(formatResponse(true, result.rows[0], 'Batch selected successfully'));
   } catch (err) {
@@ -528,17 +688,66 @@ async function selectBatch(req, res) {
 // -------------------------------------------------------------
 async function saveDispenseDraft(req, res) {
   try {
-    const rxId = parseInt(req.params.id);
-    const { items } = req.body; // array of { item_id, stock_id, dispense_quantity }
+    const rxId = parseInt(req.params.id, 10);
+    const { items } = req.body; // array of { item_id, stock_id, dispense_quantity, dispense_status, hold_reason }
+
+    const rxCheck = await db.query(`
+      SELECT p.id, p.pharmacy_status, COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id
+      FROM prescriptions p
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      WHERE p.id = $1
+    `, [rxId]);
+    if (rxCheck.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Prescription not found'));
+    }
+    if (isPharmacyCrossBranchForbidden(req, rxCheck.rows[0].resolved_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot save draft for prescription from another branch'));
+    }
+    if (['dispensed', 'cancelled'].includes(rxCheck.rows[0].pharmacy_status)) {
+      return res.status(400).json(formatResponse(false, null, `Cannot save draft on a ${rxCheck.rows[0].pharmacy_status} prescription`));
+    }
 
     if (items && Array.isArray(items)) {
+      const allowedDraftStatuses = ['pending', 'available', 'partially_available', 'out_of_stock', 'on_hold', 'unavailable', 'clarification_requested'];
       for (const it of items) {
-        if (it.stock_id) {
+        if (!it.item_id) continue;
+        const curItemRes = await db.query(
+          `SELECT id, quantity, dispense_status, dispensed_quantity, selected_batch_id, hold_reason FROM prescription_items WHERE id = $1 AND prescription_id = $2`,
+          [it.item_id, rxId]
+        );
+        if (curItemRes.rows.length === 0) continue;
+        const curItem = curItemRes.rows[0];
+        if (curItem.dispense_status === 'dispensed') continue;
+
+        const nextBatchId = it.stock_id !== undefined ? (it.stock_id ? parseInt(it.stock_id, 10) : null) : curItem.selected_batch_id;
+        const nextStatus = it.dispense_status && allowedDraftStatuses.includes(it.dispense_status)
+          ? it.dispense_status
+          : curItem.dispense_status;
+        const nextHoldReason = it.hold_reason !== undefined ? (it.hold_reason || null) : curItem.hold_reason;
+
+        // Preserve already-dispensed count for partially_dispensed items; otherwise save draft qty
+        if (curItem.dispense_status === 'partially_dispensed') {
           await db.query(`
             UPDATE prescription_items
-            SET selected_batch_id = $1, dispensed_quantity = $2
+            SET selected_batch_id = $1, hold_reason = $2
             WHERE id = $3 AND prescription_id = $4
-          `, [it.stock_id, it.dispense_quantity || 0, it.item_id, rxId]);
+          `, [nextBatchId, nextHoldReason, curItem.id, rxId]);
+        } else {
+          let nextQty = curItem.dispensed_quantity || 0;
+          if (it.dispense_quantity !== undefined && it.dispense_quantity !== null && it.dispense_quantity !== '') {
+            const parsedQty = parseInt(it.dispense_quantity, 10);
+            if (!isNaN(parsedQty) && parsedQty >= 0 && parsedQty <= curItem.quantity) {
+              nextQty = parsedQty;
+            }
+          }
+          await db.query(`
+            UPDATE prescription_items
+            SET selected_batch_id = $1,
+                dispensed_quantity = $2,
+                dispense_status = $3,
+                hold_reason = $4
+            WHERE id = $5 AND prescription_id = $6
+          `, [nextBatchId, nextQty, nextStatus, nextHoldReason, curItem.id, rxId]);
         }
       }
     }
@@ -553,22 +762,36 @@ async function saveDispenseDraft(req, res) {
 async function completeDispensing(req, res) {
   const client = await db.pool.connect();
   try {
-    const rxId = parseInt(req.params.id);
-    const branchId = req.user.branch_id || 1;
+    const rxId = parseInt(req.params.id, 10);
     const { items } = req.body; // optional array of { item_id, stock_id, dispense_quantity }
 
     await client.query('BEGIN');
 
-    const rxRes = await client.query(`SELECT * FROM prescriptions WHERE id = $1 FOR UPDATE`, [rxId]);
+    const rxRes = await client.query(`
+      SELECT p.*, COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id
+      FROM prescriptions p
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      WHERE p.id = $1 FOR UPDATE OF p
+    `, [rxId]);
     if (rxRes.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json(formatResponse(false, null, 'Prescription not found'));
     }
 
     const rx = rxRes.rows[0];
+    if (isPharmacyCrossBranchForbidden(req, rx.resolved_branch_id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot dispense prescription from another branch'));
+    }
+    const branchId = getEffectiveBranchId(req, rx.resolved_branch_id);
+
     if (rx.pharmacy_status === 'dispensed') {
       await client.query('ROLLBACK');
       return res.status(400).json(formatResponse(false, null, 'Prescription has already been dispensed'));
+    }
+    if (rx.pharmacy_status === 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, 'Cannot dispense a cancelled prescription'));
     }
 
     const allRxItems = await client.query(`SELECT * FROM prescription_items WHERE prescription_id = $1 ORDER BY id ASC`, [rxId]);
@@ -577,12 +800,25 @@ async function completeDispensing(req, res) {
       return res.status(400).json(formatResponse(false, null, 'No items found on prescription'));
     }
 
-    const itemsToProcess = items || allRxItems.rows.map(i => ({ item_id: i.id, stock_id: i.selected_batch_id, dispense_quantity: i.quantity }));
+    const itemsToProcess = items || allRxItems.rows
+      .filter(i => !['dispensed', 'unavailable', 'on_hold', 'clarification_requested'].includes(i.dispense_status))
+      .map(i => ({
+        item_id: i.id,
+        stock_id: i.dispense_status === 'partially_dispensed' ? null : i.selected_batch_id,
+        dispense_quantity: i.dispense_status === 'partially_dispensed'
+          ? Math.max(0, i.quantity - (i.dispensed_quantity || 0))
+          : i.quantity
+      }));
+
+    if (!itemsToProcess || itemsToProcess.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(422).json(formatResponse(false, null, 'No dispensable items selected or remaining to dispense'));
+    }
 
     let dispensedCount = 0;
 
     for (const it of itemsToProcess) {
-      const itemRowRes = await client.query(`SELECT * FROM prescription_items WHERE id = $1 FOR UPDATE`, [it.item_id]);
+      const itemRowRes = await client.query(`SELECT * FROM prescription_items WHERE id = $1 AND prescription_id = $2 FOR UPDATE`, [it.item_id, rxId]);
       if (itemRowRes.rows.length === 0) continue;
       const itemRow = itemRowRes.rows[0];
 
@@ -591,13 +827,26 @@ async function completeDispensing(req, res) {
         continue;
       }
 
-      const stockId = it.stock_id || itemRow.selected_batch_id;
-      const dQty = parseInt(it.dispense_quantity || itemRow.quantity);
+      const alreadyDispensed = itemRow.dispense_status === 'partially_dispensed'
+        ? parseInt(itemRow.dispensed_quantity || 0, 10)
+        : 0;
+      const remainingAllowed = Math.max(0, itemRow.quantity - alreadyDispensed);
 
-      if (dQty <= 0) {
+      const stockId = it.stock_id !== undefined
+        ? it.stock_id
+        : (itemRow.dispense_status === 'partially_dispensed' ? null : itemRow.selected_batch_id);
+      const dQty = parseInt(it.dispense_quantity !== undefined ? it.dispense_quantity : remainingAllowed, 10);
+
+      if (isNaN(dQty) || dQty <= 0) {
         await client.query('ROLLBACK');
         return res.status(400).json(formatResponse(false, null, `Dispense quantity must be greater than 0 for item ID ${itemRow.id}`));
       }
+      if (dQty > remainingAllowed) {
+        await client.query('ROLLBACK');
+        return res.status(400).json(formatResponse(false, null, `Dispense quantity (${dQty}) exceeds remaining prescribed quantity (${remainingAllowed}) for item ID ${itemRow.id}`));
+      }
+
+      const newDispensedQty = alreadyDispensed + dQty;
 
       if (!stockId) {
         // Auto-select FEFO batch(es) if stock_id not explicitly set
@@ -622,12 +871,14 @@ async function completeDispensing(req, res) {
             ) VALUES ($1, 'out', $2, $3, $4, $5, $6)
           `, [itemRow.medicine_id, -dQty, autoBatch.batch_number, `Rx #${rxId}`, req.user.user_id, branchId]);
 
-          const finalStatus = dQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
+          const finalStatus = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
           await client.query(`
             UPDATE prescription_items
-            SET dispensed = true, dispensed_quantity = $1, dispense_status = $2, selected_batch_id = $3, dispensed_at = now(), dispensed_by = $4
+            SET dispensed = true, dispensed_quantity = $1, dispense_status = $2::item_dispense_status, selected_batch_id = $3,
+                hold_reason = CASE WHEN $2::text = 'dispensed' THEN NULL ELSE hold_reason END,
+                dispensed_at = now(), dispensed_by = $4
             WHERE id = $5
-          `, [dQty, finalStatus, autoBatch.id, req.user.user_id, itemRow.id]);
+          `, [newDispensedQty, finalStatus, autoBatch.id, req.user.user_id, itemRow.id]);
 
           dispensedCount++;
           continue;
@@ -668,12 +919,14 @@ async function completeDispensing(req, res) {
           remainingToDeduct -= deductFromThis;
         }
 
-        const finalStatus = dQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
+        const finalStatus = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
         await client.query(`
           UPDATE prescription_items
-          SET dispensed = true, dispensed_quantity = $1, dispense_status = $2, selected_batch_id = $3, dispensed_at = now(), dispensed_by = $4
+          SET dispensed = true, dispensed_quantity = $1, dispense_status = $2::item_dispense_status, selected_batch_id = $3,
+              hold_reason = CASE WHEN $2::text = 'dispensed' THEN NULL ELSE hold_reason END,
+              dispensed_at = now(), dispensed_by = $4
           WHERE id = $5
-        `, [dQty, finalStatus, primaryBatchId, req.user.user_id, itemRow.id]);
+        `, [newDispensedQty, finalStatus, primaryBatchId, req.user.user_id, itemRow.id]);
 
         dispensedCount++;
         continue;
@@ -724,15 +977,22 @@ async function completeDispensing(req, res) {
         ) VALUES ($1, 'out', $2, $3, $4, $5, $6)
       `, [itemRow.medicine_id, -dQty, stockRow.batch_number, `Rx #${rxId}`, req.user.user_id, branchId]);
 
-      // Mark item dispensed
-      const finalStatus = dQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
+      // Mark item dispensed (or partially_dispensed if less than prescribed)
+      const finalStatus = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
       await client.query(`
         UPDATE prescription_items
-        SET dispensed = true, dispensed_quantity = $1, dispense_status = $2, selected_batch_id = $3, dispensed_at = now(), dispensed_by = $4
+        SET dispensed = true, dispensed_quantity = $1, dispense_status = $2::item_dispense_status, selected_batch_id = $3,
+            hold_reason = CASE WHEN $2::text = 'dispensed' THEN NULL ELSE hold_reason END,
+            dispensed_at = now(), dispensed_by = $4
         WHERE id = $5
-      `, [dQty, finalStatus, stockRow.id, req.user.user_id, itemRow.id]);
+      `, [newDispensedQty, finalStatus, stockRow.id, req.user.user_id, itemRow.id]);
 
       dispensedCount++;
+    }
+
+    if (dispensedCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(422).json(formatResponse(false, null, 'No eligible items could be dispensed (items may already be dispensed or out of stock)'));
     }
 
     // Determine overall prescription pharmacy status
@@ -752,7 +1012,9 @@ async function completeDispensing(req, res) {
       prescription_id: rxId,
       pharmacy_status: overallStatus,
       dispensed_items_count: dispensedCount
-    }, 'Prescription dispensing completed successfully'));
+    }, overallStatus === 'dispensed'
+      ? 'Prescription dispensing completed successfully'
+      : 'Partial prescription dispensing completed successfully'));
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('completeDispensing error:', err);
@@ -764,22 +1026,64 @@ async function completeDispensing(req, res) {
 
 async function updateItemDispenseStatus(req, res) {
   try {
-    const itemId = parseInt(req.params.item_id);
+    const itemId = parseInt(req.params.item_id, 10);
     const { dispense_status, hold_reason } = req.body;
 
-    if (!dispense_status) {
-      return res.status(400).json(formatResponse(false, null, 'dispense_status is required'));
+    const VALID_ITEM_STATUSES = [
+      'pending', 'available', 'partially_available', 'out_of_stock',
+      'on_hold', 'clarification_requested', 'dispensed', 'partially_dispensed', 'unavailable'
+    ];
+    if (!dispense_status || !VALID_ITEM_STATUSES.includes(dispense_status)) {
+      return res.status(400).json(formatResponse(false, null, `Valid dispense_status is required (${VALID_ITEM_STATUSES.join(', ')})`));
+    }
+
+    const trimmedReason = typeof hold_reason === 'string' ? hold_reason.trim() : '';
+    if (['unavailable', 'on_hold'].includes(dispense_status) && !trimmedReason) {
+      return res.status(400).json(formatResponse(false, null, 'A reason is required when marking an item unavailable or on hold'));
+    }
+
+    const existingRes = await db.query(`
+      SELECT pi.*, COALESCE(p.branch_id, pt.branch_id, 1) as rx_branch_id
+      FROM prescription_items pi
+      JOIN prescriptions p ON pi.prescription_id = p.id
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      WHERE pi.id = $1
+    `, [itemId]);
+    if (existingRes.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Prescription item not found'));
+    }
+
+    const existing = existingRes.rows[0];
+    if (isPharmacyCrossBranchForbidden(req, existing.rx_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot update item status for another branch'));
     }
 
     const result = await db.query(`
       UPDATE prescription_items
-      SET dispense_status = $1, hold_reason = $2
+      SET dispense_status = $1::item_dispense_status,
+          hold_reason = $2,
+          dispensed = CASE WHEN $1::text = 'pending' THEN false ELSE dispensed END
       WHERE id = $3 RETURNING *
-    `, [dispense_status, hold_reason || null, itemId]);
+    `, [dispense_status, trimmedReason || null, itemId]);
 
-    if (result.rows.length === 0) {
-      return res.status(404).json(formatResponse(false, null, 'Prescription item not found'));
-    }
+    res.locals.auditEntry = {
+      module: 'Pharmacy Dispensing',
+      action: 'Update Item Dispense Status',
+      recordId: itemId,
+      oldValue: {
+        prescription_id: existing.prescription_id,
+        medicine_id: existing.medicine_id,
+        dispense_status: existing.dispense_status,
+        hold_reason: existing.hold_reason
+      },
+      newValue: {
+        prescription_id: existing.prescription_id,
+        medicine_id: existing.medicine_id,
+        dispense_status: result.rows[0].dispense_status,
+        hold_reason: result.rows[0].hold_reason
+      },
+      remarks: trimmedReason || null
+    };
 
     return res.json(formatResponse(true, result.rows[0], 'Prescription item dispense status updated successfully'));
   } catch (err) {
@@ -825,14 +1129,19 @@ async function createClarification(req, res) {
     await client.query('BEGIN');
 
     const rxRes = await client.query(`
-      SELECT p.id, p.patient_id 
-      FROM prescriptions p 
+      SELECT p.id, p.patient_id, COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id
+      FROM prescriptions p
+      JOIN patients pt ON p.patient_id = pt.patient_id
       WHERE p.id = $1
     `, [prescription_id]);
 
     if (rxRes.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json(formatResponse(false, null, 'Prescription not found'));
+    }
+    if (isPharmacyCrossBranchForbidden(req, rxRes.rows[0].resolved_branch_id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot submit clarification for another branch'));
     }
 
     const patientId = rxRes.rows[0].patient_id;
@@ -1667,8 +1976,8 @@ async function deleteMedicine(req, res) {
 
 async function getMedicineStockDetail(req, res) {
   try {
-    const medId = parseInt(req.params.id);
-    const branchId = req.user.branch_id || 1;
+    const medId = parseInt(req.params.id, 10);
+    const branchId = getEffectiveBranchId(req, 1);
 
     const medRes = await db.query(`SELECT * FROM medicine_master WHERE id = $1`, [medId]);
     if (medRes.rows.length === 0) {
@@ -1676,12 +1985,40 @@ async function getMedicineStockDetail(req, res) {
     }
 
     const stockRes = await db.query(`
-      SELECT * FROM medicine_stock WHERE medicine_id = $1 AND branch_id = $2 ORDER BY expiry_date ASC
+      SELECT *,
+             CASE
+               WHEN quantity <= 0 THEN 'depleted'
+               WHEN expiry_date < CURRENT_DATE THEN 'expired'
+               WHEN expiry_date <= (CURRENT_DATE + INTERVAL '30 days') THEN 'near_expiry'
+               ELSE 'valid'
+             END as batch_status
+      FROM medicine_stock
+      WHERE medicine_id = $1 AND branch_id = $2
+      ORDER BY expiry_date ASC
     `, [medId, branchId]);
+
+    const batches = stockRes.rows;
+    const clinicTotal = batches
+      .filter(b => b.quantity > 0 && !isBatchExpired(b.expiry_date))
+      .reduce((sum, b) => sum + parseInt(b.quantity || 0, 10), 0);
+    const expiredQuantity = batches
+      .filter(b => b.quantity > 0 && isBatchExpired(b.expiry_date))
+      .reduce((sum, b) => sum + parseInt(b.quantity || 0, 10), 0);
+    const nearExpiryQuantity = batches
+      .filter(b => b.batch_status === 'near_expiry')
+      .reduce((sum, b) => sum + parseInt(b.quantity || 0, 10), 0);
 
     return res.json(formatResponse(true, {
       medicine: medRes.rows[0],
-      batches: stockRes.rows
+      batches,
+      summary: {
+        clinic_total: clinicTotal,
+        expired_quantity: expiredQuantity,
+        near_expiry_quantity: nearExpiryQuantity,
+        valid_batches_count: batches.filter(b => b.quantity > 0 && !isBatchExpired(b.expiry_date)).length,
+        expired_batches_count: batches.filter(b => b.quantity > 0 && isBatchExpired(b.expiry_date)).length,
+        total_batches_count: batches.length
+      }
     }, 'Medicine stock detail retrieved successfully'));
   } catch (err) {
     console.error('getMedicineStockDetail error:', err);

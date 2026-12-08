@@ -1,5 +1,7 @@
 const db = require('../db');
 const { formatResponse } = require('../utils/helpers');
+const { CLINIC_INFO } = require('../config/clinicInfo');
+const { buildPaymentReceiptPdfBuffer } = require('../utils/paymentReceiptPdf');
 
 async function getConsultationFees(req, res) {
   try {
@@ -356,11 +358,213 @@ async function getRevenueReport(req, res) {
   }
 }
 
+/**
+ * Generates and streams an A4 portrait Payment Receipt PDF for a given billId / bill_number.
+ * Supports optional query params: ?payment_id=... (single payment receipt) or ?patient_id=... (consultation fallback).
+ */
+async function downloadReceiptPdf(req, res) {
+  try {
+    const rawBillParam = String(req.params.billId || '').trim();
+    const numericBillId = /^\d+$/.test(rawBillParam) ? parseInt(rawBillParam, 10) : null;
+    const requestedPaymentId = req.query.payment_id ? parseInt(req.query.payment_id, 10) : null;
+    const fallbackPatientId = req.query.patient_id ? parseInt(req.query.patient_id, 10) : null;
+
+    let billRow = null;
+    if (rawBillParam && rawBillParam !== '0') {
+      const bRes = await db.query(
+        `
+        SELECT b.*,
+               p.patient_id as p_id,
+               p.full_name as patient_name,
+               p.registration_id,
+               p.mobile_number as patient_mobile,
+               p.age as patient_age,
+               p.gender as patient_gender,
+               COALESCE(b.branch_id, p.branch_id, 1) as resolved_branch_id,
+               br.branch_name,
+               br.branch_code,
+               br.address as branch_address,
+               br.phone_number as branch_phone,
+               br.email as branch_email,
+               COALESCE(rec_u.full_name, rec_u.username) as created_by_name,
+               cp.coupon_code
+        FROM bills b
+        JOIN patients p ON b.patient_id = p.patient_id
+        LEFT JOIN branches br ON COALESCE(b.branch_id, p.branch_id, 1) = br.branch_id
+        LEFT JOIN users rec_u ON b.created_by = rec_u.user_id
+        LEFT JOIN coupons cp ON b.coupon_id = cp.id
+        WHERE ($1::int IS NOT NULL AND b.bill_id = $1::int)
+           OR b.bill_number = $2
+        LIMIT 1
+        `,
+        [numericBillId, rawBillParam]
+      );
+      if (bRes.rows.length > 0) {
+        billRow = bRes.rows[0];
+      }
+    }
+
+    // Consultation appointment fallback (mirrors getPatientInvoices fallback when bill_id = 0)
+    if (!billRow && fallbackPatientId) {
+      const ptRes = await db.query(
+        `
+        SELECT p.*, br.branch_name, br.branch_code, br.address as branch_address,
+               br.phone_number as branch_phone, br.email as branch_email
+        FROM patients p
+        LEFT JOIN branches br ON COALESCE(p.branch_id, 1) = br.branch_id
+        WHERE p.patient_id = $1
+        LIMIT 1
+        `,
+        [fallbackPatientId]
+      );
+      if (ptRes.rows.length > 0) {
+        const pt = ptRes.rows[0];
+        const apptRes = await db.query(
+          `SELECT d.new_consultation_fee, a.created_at FROM appointments a LEFT JOIN doctors d ON a.doctor_id = d.doctor_id WHERE a.patient_id = $1 ORDER BY a.appointment_id DESC LIMIT 1`,
+          [fallbackPatientId]
+        );
+        const fee = parseFloat(apptRes.rows[0]?.new_consultation_fee || 500);
+        billRow = {
+          bill_id: 0,
+          bill_number: `INV-${String(pt.patient_id).padStart(5, '0')}`,
+          bill_type: 'consultation',
+          amount: fee,
+          discount_amount: 0,
+          final_amount: fee,
+          created_at: apptRes.rows[0]?.created_at || new Date(),
+          patient_name: pt.full_name,
+          registration_id: pt.registration_id || `REG-${String(pt.patient_id).padStart(5, '0')}`,
+          patient_mobile: pt.mobile_number,
+          patient_age: pt.age,
+          patient_gender: pt.gender,
+          resolved_branch_id: pt.branch_id || 1,
+          branch_name: pt.branch_name || CLINIC_INFO.defaultBranchName,
+          branch_address: pt.branch_address || CLINIC_INFO.fullAddress,
+          branch_phone: pt.branch_phone || CLINIC_INFO.phoneDisplay,
+          branch_email: pt.branch_email || CLINIC_INFO.email,
+          created_by_name: req.user.full_name || req.user.username,
+          payments_override: [{ payment_method: 'cash', amount: fee, payment_date: apptRes.rows[0]?.created_at || new Date(), received_by_name: req.user.full_name || req.user.username }]
+        };
+      }
+    }
+
+    if (!billRow) {
+      return res.status(404).json(formatResponse(false, null, 'Receipt / Bill record not found'));
+    }
+
+    // Enforce branch isolation for non-super_admin roles
+    if (
+      req.user.role !== 'super_admin' &&
+      billRow.resolved_branch_id &&
+      req.user.branch_id &&
+      Number(billRow.resolved_branch_id) !== Number(req.user.branch_id)
+    ) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access receipt from another branch'));
+    }
+
+    let payments = billRow.payments_override || [];
+    let dueAmount = null;
+    if (billRow.bill_id && !billRow.payments_override) {
+      const payRes = await db.query(
+        `
+        SELECT py.payment_id, py.payment_method, py.amount, py.payment_date, py.status,
+               COALESCE(pu.full_name, pu.username) as received_by_name
+        FROM payments py
+        LEFT JOIN users pu ON py.received_by = pu.user_id
+        WHERE py.bill_id = $1 AND py.status = 'success'
+        ORDER BY py.payment_id ASC
+        `,
+        [billRow.bill_id]
+      );
+      payments = payRes.rows;
+
+      const dueRes = await db.query(
+        `SELECT due_amount FROM due_patients WHERE bill_id = $1 AND status = 'pending' ORDER BY id DESC LIMIT 1`,
+        [billRow.bill_id]
+      );
+      if (dueRes.rows.length > 0) {
+        dueAmount = parseFloat(dueRes.rows[0].due_amount);
+      }
+    }
+
+    const totalPaid = payments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
+    const baseAmount = parseFloat(billRow.amount ?? billRow.final_amount ?? 0);
+    const discountAmount = parseFloat(billRow.discount_amount || 0);
+    const taxAmount = parseFloat(billRow.tax_amount || 0);
+    const finalAmount = parseFloat(billRow.final_amount ?? Math.max(0, baseAmount - discountAmount));
+    const balanceAmount = dueAmount !== null ? dueAmount : Math.max(0, finalAmount - totalPaid);
+
+    const focusedPayment = requestedPaymentId
+      ? payments.find((p) => Number(p.payment_id) === requestedPaymentId)
+      : payments[payments.length - 1];
+
+    const distinctMethods = [...new Set(payments.map((p) => p.payment_method).filter(Boolean))];
+    const paymentMethod = focusedPayment?.payment_method
+      ? distinctMethods.length > 1 && !requestedPaymentId
+        ? distinctMethods.join(' + ')
+        : focusedPayment.payment_method
+      : billRow.payment_method || 'Cash';
+
+    const cashierName =
+      focusedPayment?.received_by_name ||
+      billRow.created_by_name ||
+      req.user.full_name ||
+      req.user.username ||
+      'Cashier';
+
+    const receiptNumber = focusedPayment?.payment_id
+      ? `REC-${focusedPayment.payment_id} / ${billRow.bill_number}`
+      : billRow.bill_number;
+
+    const dtSource = focusedPayment?.payment_date || billRow.created_at || new Date();
+    const dateFormatted = new Date(dtSource).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+
+    const isConsult = String(billRow.bill_type || '').toLowerCase() === 'consultation';
+    const pdfBuffer = await buildPaymentReceiptPdfBuffer({
+      branchName: billRow.branch_name || CLINIC_INFO.defaultBranchName,
+      branchAddress: billRow.branch_address || CLINIC_INFO.fullAddress,
+      branchPhone: billRow.branch_phone || CLINIC_INFO.phoneDisplay,
+      branchEmail: billRow.branch_email || CLINIC_INFO.email,
+      receiptNumber,
+      dateFormatted,
+      patientName: billRow.patient_name,
+      regNo: billRow.registration_id || `REG-${String(billRow.patient_id).padStart(5, '0')}`,
+      age: billRow.patient_age,
+      gender: billRow.patient_gender,
+      patientMobile: billRow.patient_mobile,
+      feeLabel: isConsult ? 'Consultation Fee:' : 'Treatment Fee:',
+      baseAmount,
+      discountAmount,
+      couponCode: billRow.coupon_code || null,
+      taxAmount,
+      paidAmount: totalPaid,
+      balanceAmount,
+      paymentMethod,
+      grandTotal: finalAmount,
+      cashierName
+    });
+
+    const safeFileCode = String(billRow.bill_number || billRow.bill_id || 'receipt').replace(/[^a-zA-Z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Payment_Receipt_${safeFileCode}.pdf"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.send(pdfBuffer);
+  } catch (err) {
+    console.error('downloadReceiptPdf error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Failed to generate payment receipt PDF'));
+  }
+}
+
 module.exports = {
   getConsultationFees,
   setConsultationFee,
   getBillingRules,
   createBill,
   recordPayment,
-  getRevenueReport
+  getRevenueReport,
+  downloadReceiptPdf
 };

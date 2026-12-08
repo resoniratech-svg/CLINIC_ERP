@@ -13,6 +13,14 @@ function formatDateString(d) {
   return `${year}-${month}-${day}`;
 }
 
+// Helper: Enforce branch scoping for non-super_admin users
+function isCrossBranchForbidden(req, resourceBranchId) {
+  if (!req.user || req.user.role === 'super_admin') return false;
+  const userBranchId = Number(req.user.branch_id || 1);
+  const targetBranchId = Number(resourceBranchId || 1);
+  return userBranchId !== targetBranchId;
+}
+
 // Helper: Resolve targetDoctorId or default
 async function resolveDoctorId(userId) {
   const res = await db.query(`SELECT doctor_id FROM doctors WHERE user_id = $1`, [userId]);
@@ -102,10 +110,179 @@ async function getDashboard(req, res) {
   }
 }
 
+/**
+ * Shared predicate associating non-consultation PRO bills to a visit/appointment
+ * (direct appointment_id, treatment_plan/bill_item linkage, package linkage, or unlinked patient bill fallback).
+ */
+function buildVisitProBillsPredicate(billAlias = 'b', apptAlias = 'a') {
+  return `(
+    ${billAlias}.appointment_id = ${apptAlias}.appointment_id
+    OR ${billAlias}.bill_id IN (
+      SELECT tp.billed_in_bill_id
+      FROM treatment_plans tp
+      JOIN consultations c ON tp.consultation_id = c.consultation_id
+      WHERE c.appointment_id = ${apptAlias}.appointment_id
+        AND tp.billed_in_bill_id IS NOT NULL
+    )
+    OR ${billAlias}.bill_id IN (
+      SELECT bi.bill_id
+      FROM bill_items bi
+      JOIN treatment_plans tp ON bi.treatment_plan_id = tp.treatment_id
+      JOIN consultations c ON tp.consultation_id = c.consultation_id
+      WHERE c.appointment_id = ${apptAlias}.appointment_id
+    )
+    OR (
+      ${billAlias}.package_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM packages pkg
+        LEFT JOIN prescriptions rx ON (rx.package_id = pkg.package_id OR pkg.prescription_id = rx.id)
+        LEFT JOIN consultations c ON rx.consultation_id = c.consultation_id
+        WHERE pkg.package_id = ${billAlias}.package_id
+          AND (rx.appointment_id = ${apptAlias}.appointment_id OR c.appointment_id = ${apptAlias}.appointment_id)
+      )
+    )
+    OR (
+      ${billAlias}.appointment_id IS NULL
+      AND ${billAlias}.patient_id = ${apptAlias}.patient_id
+      AND NOT EXISTS (
+        SELECT 1
+        FROM treatment_plans tp2
+        JOIN consultations c2 ON tp2.consultation_id = c2.consultation_id
+        WHERE tp2.billed_in_bill_id = ${billAlias}.bill_id
+          AND c2.appointment_id IS NOT NULL
+          AND c2.appointment_id != ${apptAlias}.appointment_id
+      )
+      AND ${billAlias}.created_at >= ${apptAlias}.created_at - INTERVAL '1 day'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM appointments a2
+        WHERE a2.patient_id = ${apptAlias}.patient_id
+          AND a2.status IN ('pro_completed', 'completed', 'pharmacy_pending', 'dispensed')
+          AND a2.appointment_id > ${apptAlias}.appointment_id
+          AND a2.created_at <= ${billAlias}.created_at
+      )
+    )
+  )`;
+}
+
 // 2. Patient Queue
 async function getPatientQueue(req, res) {
   try {
     const statusFilter = req.query.status;
+
+    if (statusFilter === 'completed') {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+      const offset = (page - 1) * limit;
+      const search = (req.query.search || '').trim();
+
+      const branchId = req.user.role === 'super_admin'
+        ? (req.query.branch_id ? parseInt(req.query.branch_id, 10) : null)
+        : (req.user.branch_id || 1);
+
+      const visitBillsPredicate = buildVisitProBillsPredicate('b', 'a');
+      const params = [];
+      const whereClauses = [
+        `a.status IN ('pro_completed', 'completed', 'pharmacy_pending', 'dispensed')`,
+        `COALESCE(bill_agg.bill_count, 0) > 0`,
+        `COALESCE(bill_agg.total_due, 0) <= 0.01`,
+        `NOT COALESCE(bill_agg.has_open_due, false)`
+      ];
+
+      if (branchId) {
+        params.push(branchId);
+        whereClauses.push(`COALESCE(a.branch_id, p.branch_id, 1) = $${params.length}`);
+      }
+
+      if (search) {
+        const escaped = escapeLike(search);
+        params.push(`%${escaped}%`);
+        const idx = params.length;
+        whereClauses.push(`(
+          p.full_name ILIKE $${idx}
+          OR p.registration_id ILIKE $${idx}
+          OR a.appointment_id::text ILIKE $${idx}
+          OR COALESCE(u.full_name, '') ILIKE $${idx}
+        )`);
+      }
+
+      const limitIdx = params.length + 1;
+      const offsetIdx = params.length + 2;
+
+      const completedSql = `
+        SELECT a.appointment_id,
+               a.appointment_id as token_number,
+               a.patient_id,
+               p.registration_id,
+               p.full_name as patient_name,
+               p.age,
+               p.gender,
+               p.mobile_number,
+               d.doctor_id,
+               u.full_name as doctor_name,
+               a.appointment_type,
+               a.appointment_date,
+               a.status as consultation_status,
+               'Completed' as pro_status,
+               'paid' as payment_status,
+               COALESCE(bill_agg.total_amount, 0) as total_amount,
+               COALESCE(bill_agg.total_paid, 0) as total_paid,
+               COALESCE(bill_agg.last_payment_date, a.updated_at, a.created_at) as completed_at,
+               a.created_at as waiting_since,
+               COUNT(*) OVER() as total_records
+        FROM appointments a
+        JOIN patients p ON a.patient_id = p.patient_id
+        LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
+        LEFT JOIN users u ON d.user_id = u.user_id
+        LEFT JOIN LATERAL (
+          SELECT
+            COUNT(*) as bill_count,
+            COALESCE(SUM(b.final_amount), 0) as total_amount,
+            COALESCE(SUM(b_pay.net_paid), 0) as total_paid,
+            COALESCE(SUM(GREATEST(0, b.final_amount - b_pay.net_paid)), 0) as total_due,
+            MAX(b_pay.last_payment_date) as last_payment_date,
+            BOOL_OR(COALESCE(dp_check.has_open_due, false)) as has_open_due
+          FROM bills b
+          LEFT JOIN LATERAL (
+            SELECT
+              GREATEST(0,
+                COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = b.bill_id AND py.status = 'success'), 0) -
+                COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = b.bill_id), 0)
+              ) as net_paid,
+              (SELECT MAX(py.payment_date) FROM payments py WHERE py.bill_id = b.bill_id AND py.status = 'success') as last_payment_date
+          ) b_pay ON true
+          LEFT JOIN LATERAL (
+            SELECT EXISTS (
+              SELECT 1 FROM due_patients dp
+              WHERE dp.bill_id = b.bill_id AND dp.due_amount > 0 AND COALESCE(dp.status, '') != 'paid'
+            ) as has_open_due
+          ) dp_check ON true
+          WHERE b.patient_id = a.patient_id
+            AND b.bill_type != 'consultation'
+            AND b.status != 'refunded'
+            AND ${visitBillsPredicate}
+        ) bill_agg ON true
+        WHERE ${whereClauses.join(' AND ')}
+        ORDER BY COALESCE(bill_agg.last_payment_date, a.updated_at, a.created_at) DESC, a.appointment_id DESC
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}
+      `;
+
+      const result = await db.query(completedSql, [...params, limit, offset]);
+      const total = result.rows.length > 0 ? parseInt(result.rows[0].total_records, 10) : 0;
+      const rows = result.rows.map(({ total_records, ...rest }) => rest);
+
+      return res.json({
+        ...formatResponse(true, rows, 'Completed PRO records retrieved successfully'),
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit))
+        }
+      });
+    }
+
     let query = `
       SELECT a.appointment_id, a.appointment_id as token_number, a.patient_id, p.registration_id, p.full_name as patient_name,
              p.age, p.gender, d.doctor_id, u.full_name as doctor_name, a.appointment_type,
@@ -134,6 +311,228 @@ async function getPatientQueue(req, res) {
     return res.json(formatResponse(true, result.rows, 'PRO patient queue retrieved successfully'));
   } catch (err) {
     console.error('getPatientQueue error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+// 2c. Full Read-Only Completed Visit Record (Patient + Treatment Plan + Prescriptions + Payments)
+async function getCompletedVisitRecord(req, res) {
+  try {
+    const appointmentId = parseInt(req.params.appointmentId, 10);
+    if (!appointmentId || isNaN(appointmentId)) {
+      return res.status(400).json(formatResponse(false, null, 'Valid appointmentId is required'));
+    }
+
+    const apptRes = await db.query(`
+      SELECT a.appointment_id,
+             a.appointment_id as token_number,
+             a.patient_id,
+             a.doctor_id,
+             a.appointment_type,
+             a.appointment_date,
+             a.appointment_time,
+             a.status as appointment_status,
+             COALESCE(a.branch_id, p.branch_id, 1) as resolved_branch_id,
+             a.created_at as visit_created_at,
+             a.updated_at as visit_updated_at,
+             p.registration_id,
+             p.full_name as patient_name,
+             p.age,
+             p.gender,
+             p.mobile_number,
+             u.full_name as doctor_name,
+             d.specialization as doctor_specialization
+      FROM appointments a
+      JOIN patients p ON a.patient_id = p.patient_id
+      LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
+      LEFT JOIN users u ON d.user_id = u.user_id
+      WHERE a.appointment_id = $1
+      LIMIT 1
+    `, [appointmentId]);
+
+    if (apptRes.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Visit record not found'));
+    }
+
+    const appt = apptRes.rows[0];
+    if (
+      req.user.role !== 'super_admin' &&
+      Number(appt.resolved_branch_id) !== Number(req.user.branch_id || 1)
+    ) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access visit record from another branch'));
+    }
+
+    const visitBillsPredicate = buildVisitProBillsPredicate('b', 'a');
+
+    // Batched parallel queries (zero N+1), never returning doctor_notes
+    const [tpRes, rxRes, billsRes, paymentsRes, consultRes] = await Promise.all([
+      db.query(`
+        SELECT tp.treatment_id,
+               tp.consultation_id,
+               tp.treatment_name,
+               tp.treatment_type,
+               tp.duration,
+               tp.duration_unit,
+               tp.frequency,
+               tp.instructions,
+               tp.treatment_notes,
+               tp.status,
+               tp.billing_status,
+               tp.billed_in_bill_id,
+               tp.created_at,
+               bi.amount as item_fee
+        FROM appointments a
+        LEFT JOIN consultations c ON c.appointment_id = a.appointment_id
+        JOIN treatment_plans tp
+          ON (tp.consultation_id = c.consultation_id)
+          OR (tp.patient_id = a.patient_id AND tp.consultation_id IS NULL AND tp.created_at >= a.created_at - INTERVAL '1 day')
+        LEFT JOIN bill_items bi ON bi.treatment_plan_id = tp.treatment_id
+        WHERE a.appointment_id = $1
+        ORDER BY tp.treatment_id ASC
+      `, [appointmentId]),
+
+      db.query(`
+        SELECT rx.id as prescription_id,
+               rx.appointment_id,
+               rx.consultation_id,
+               rx.pharmacy_status,
+               rx.created_at,
+               u.full_name as doctor_name,
+               COALESCE(
+                 json_agg(
+                   json_build_object(
+                     'id', pi.id,
+                     'medicine_id', pi.medicine_id,
+                     'medicine_name', mm.medicine_name,
+                     'potency', mm.strength,
+                     'dosage', pi.dosage,
+                     'frequency', pi.frequency,
+                     'route', pi.route,
+                     'duration_days', pi.duration_days,
+                     'quantity', pi.quantity,
+                     'timing', pi.timing,
+                     'food_instruction', pi.food_instruction,
+                     'special_instructions', pi.special_instructions,
+                     'dispense_status', pi.dispense_status,
+                     'dispensed_quantity', pi.dispensed_quantity
+                   )
+                   ORDER BY pi.id ASC
+                 ) FILTER (WHERE pi.id IS NOT NULL),
+                 '[]'::json
+               ) as items
+        FROM prescriptions rx
+        LEFT JOIN doctors d ON rx.doctor_id = d.doctor_id
+        LEFT JOIN users u ON d.user_id = u.user_id
+        LEFT JOIN prescription_items pi ON rx.id = pi.prescription_id
+        LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
+        WHERE rx.appointment_id = $1
+           OR rx.consultation_id IN (SELECT c.consultation_id FROM consultations c WHERE c.appointment_id = $1)
+        GROUP BY rx.id, u.full_name
+        ORDER BY rx.id ASC
+      `, [appointmentId]),
+
+      db.query(`
+        SELECT b.bill_id,
+               b.bill_number,
+               b.bill_type,
+               b.amount,
+               b.discount_amount,
+               b.final_amount,
+               b.status,
+               b.created_at,
+               COALESCE(
+                 (SELECT json_agg(
+                   json_build_object(
+                     'id', bi.id,
+                     'charge_type', bi.charge_type,
+                     'description', bi.description,
+                     'amount', bi.amount,
+                     'treatment_plan_id', bi.treatment_plan_id
+                   ) ORDER BY bi.id ASC
+                 ) FROM bill_items bi WHERE bi.bill_id = b.bill_id),
+                 '[]'::json
+               ) as items,
+               GREATEST(0,
+                 COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = b.bill_id AND py.status = 'success'), 0) -
+                 COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = b.bill_id), 0)
+               ) as net_paid
+        FROM bills b
+        JOIN appointments a ON a.appointment_id = $1
+        WHERE b.patient_id = a.patient_id
+          AND b.bill_type != 'consultation'
+          AND b.status != 'refunded'
+          AND ${visitBillsPredicate}
+        ORDER BY b.bill_id ASC
+      `, [appointmentId]),
+
+      db.query(`
+        SELECT py.payment_id,
+               py.bill_id,
+               b.bill_number,
+               py.amount,
+               py.payment_method,
+               py.payment_date,
+               py.status,
+               COALESCE(pu.full_name, pu.username, 'PRO Desk') as cashier_name
+        FROM payments py
+        JOIN bills b ON py.bill_id = b.bill_id
+        JOIN appointments a ON a.appointment_id = $1
+        LEFT JOIN users pu ON py.received_by = pu.user_id
+        WHERE b.patient_id = a.patient_id
+          AND b.bill_type != 'consultation'
+          AND b.status != 'refunded'
+          AND py.status = 'success'
+          AND ${visitBillsPredicate}
+        ORDER BY py.payment_date DESC, py.payment_id DESC
+      `, [appointmentId]),
+
+      db.query(`
+        SELECT consultation_id, chief_complaint, primary_diagnosis_text, secondary_diagnosis_text,
+               followup_recommended, followup_recommended_date, followup_instructions
+        FROM consultations
+        WHERE appointment_id = $1
+        ORDER BY consultation_id DESC LIMIT 1
+      `, [appointmentId])
+    ]);
+
+    const totalAmount = billsRes.rows.reduce((sum, b) => sum + parseFloat(b.final_amount || 0), 0);
+    const totalPaid = billsRes.rows.reduce((sum, b) => sum + parseFloat(b.net_paid || 0), 0);
+    const balanceDue = Math.max(0, roundMoney(totalAmount - totalPaid));
+
+    return res.json(formatResponse(true, {
+      visit: {
+        appointment_id: appt.appointment_id,
+        token_number: appt.token_number,
+        appointment_type: appt.appointment_type,
+        appointment_date: appt.appointment_date,
+        appointment_time: appt.appointment_time,
+        appointment_status: appt.appointment_status,
+        doctor_name: appt.doctor_name,
+        doctor_specialization: appt.doctor_specialization,
+        completed_at: paymentsRes.rows[0]?.payment_date || appt.visit_updated_at || appt.visit_created_at,
+        consultation: consultRes.rows[0] || null
+      },
+      patient: {
+        patient_id: appt.patient_id,
+        registration_id: appt.registration_id,
+        full_name: appt.patient_name,
+        age: appt.age,
+        gender: appt.gender,
+        mobile_number: appt.mobile_number
+      },
+      treatment_plans: tpRes.rows,
+      prescriptions: rxRes.rows,
+      bills: billsRes.rows,
+      payments: paymentsRes.rows,
+      financial_summary: {
+        total_amount: roundMoney(totalAmount),
+        total_paid: roundMoney(totalPaid),
+        balance_due: balanceDue,
+        payment_status: billsRes.rows.length > 0 && balanceDue <= 0.01 ? 'paid' : totalPaid > 0 ? 'partial' : 'unpaid'
+      }
+    }, 'Completed visit record retrieved successfully'));
+  } catch (err) {
+    console.error('getCompletedVisitRecord error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
   }
 }
@@ -232,6 +631,9 @@ async function getPatientOverview(req, res) {
       return res.status(404).json(formatResponse(false, null, 'Patient not found'));
     }
     const patient = ptRes.rows[0];
+    if (isCrossBranchForbidden(req, patient.branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access patient from another branch'));
+    }
 
     // Active or Most Relevant Appointment for Workflow Stage Tracking
     const apptRes = await db.query(`
@@ -1105,6 +1507,16 @@ async function createBill(req, res) {
 
     await client.query('BEGIN');
 
+    const ptBranchRes = await client.query(`SELECT patient_id, branch_id FROM patients WHERE patient_id = $1`, [patient_id]);
+    if (ptBranchRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json(formatResponse(false, null, 'Patient not found'));
+    }
+    if (isCrossBranchForbidden(req, ptBranchRes.rows[0].branch_id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot create bill for patient from another branch'));
+    }
+
     // ── TREATMENT PLAN CONSOLIDATION ──────────────────────────────────────
     let planRows = [];
 
@@ -1548,12 +1960,21 @@ async function recordPayment(req, res) {
 
     await client.query('BEGIN');
 
-    const billRes = await client.query(`SELECT * FROM bills WHERE bill_id = $1`, [bill_id]);
+    const billRes = await client.query(`
+      SELECT b.*, p.branch_id as patient_branch_id
+      FROM bills b
+      LEFT JOIN patients p ON b.patient_id = p.patient_id
+      WHERE b.bill_id = $1
+    `, [bill_id]);
     if (billRes.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json(formatResponse(false, null, 'Bill not found'));
     }
     const bill = billRes.rows[0];
+    if (isCrossBranchForbidden(req, bill.branch_id || bill.patient_branch_id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot record payment for another branch'));
+    }
 
     // ── PAYMENT METHOD VALIDATION ────────────────────────────────────────
     const VALID_METHODS = ['cash', 'card', 'upi', 'razorpay', 'bajaj_pay'];
@@ -1714,8 +2135,10 @@ async function getRefundSlipData(refundId) {
       u.full_name as refunded_by_name,
       u.username as refunded_by_username,
       br.branch_name,
+      br.branch_code,
       br.address as branch_address,
       br.phone_number as branch_phone,
+      br.email as branch_email,
       GREATEST(0, (
         (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE bill_id = r.bill_id) -
         (SELECT COALESCE(SUM(amount), 0) FROM refunds WHERE bill_id = r.bill_id)
@@ -3023,119 +3446,194 @@ async function getComplaints(req, res) {
 }
 
 // 13. PRO Completion & Pharmacy Handoff Checklist
+async function evaluatePROChecklist(patientId) {
+  const ptRes = await db.query(`SELECT patient_id, branch_id FROM patients WHERE patient_id = $1`, [patientId]);
+  if (ptRes.rows.length === 0) {
+    return null;
+  }
+  const patient = ptRes.rows[0];
+
+  // 1. Doctor consultation completed check
+  const consultRes = await db.query(`
+    SELECT c.consultation_id, c.appointment_id, c.status, c.primary_diagnosis_text,
+           c.chief_complaint, u.full_name as doctor_name
+    FROM consultations c
+    LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
+    LEFT JOIN users u ON d.user_id = u.user_id
+    WHERE c.patient_id = $1 AND c.status = 'completed'
+    ORDER BY c.consultation_id DESC LIMIT 1
+  `, [patientId]);
+
+  const apptCheckRes = await db.query(`
+    SELECT a.appointment_id, a.status, u.full_name as doctor_name
+    FROM appointments a
+    LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
+    LEFT JOIN users u ON d.user_id = u.user_id
+    WHERE a.patient_id = $1 AND a.status IN ('doctor_completed', 'pro_pending', 'pro_completed', 'completed')
+    ORDER BY a.appointment_id DESC LIMIT 1
+  `, [patientId]);
+
+  const completedConsult = consultRes.rows[0] || null;
+  const completedAppt = apptCheckRes.rows[0] || null;
+  const doctorConsultationCompleted = !!(completedConsult || completedAppt);
+
+  // 2. Clinical Diagnosis Reviewed check
+  const diagRes = await db.query(`
+    SELECT c.primary_diagnosis_text, c.secondary_diagnosis_text, c.primary_diagnosis_id
+    FROM consultations c
+    WHERE c.patient_id = $1 AND (c.primary_diagnosis_text IS NOT NULL OR c.primary_diagnosis_id IS NOT NULL OR c.secondary_diagnosis_text IS NOT NULL)
+    ORDER BY c.consultation_id DESC LIMIT 1
+  `, [patientId]);
+  const diagnosisReviewed = diagRes.rows.length > 0;
+  const diagnosisText = diagRes.rows[0]?.primary_diagnosis_text || diagRes.rows[0]?.secondary_diagnosis_text || null;
+
+  // 3. Prescription Item Details Reviewed check
+  const prescRes = await db.query(`
+    SELECT p.id, COUNT(pi.id) as item_count
+    FROM prescriptions p
+    JOIN prescription_items pi ON p.id = pi.prescription_id
+    WHERE p.patient_id = $1
+    GROUP BY p.id
+    ORDER BY p.id DESC LIMIT 1
+  `, [patientId]);
+  const prescriptionReviewed = prescRes.rows.length > 0;
+  const prescriptionItemCount = prescRes.rows.length > 0 ? parseInt(prescRes.rows[0].item_count, 10) : 0;
+
+  // 4. Treatment / Package Details Confirmed check
+  const tpRes = await db.query(`SELECT treatment_id, treatment_name FROM treatment_plans WHERE patient_id = $1 ORDER BY treatment_id DESC`, [patientId]);
+  const pkgRes = await db.query(`SELECT package_id, package_name FROM packages WHERE patient_id = $1 ORDER BY package_id DESC`, [patientId]);
+  const treatBillRes = await db.query(`
+    SELECT bill_id, bill_number
+    FROM bills
+    WHERE patient_id = $1
+      AND bill_type IN ('treatment', 'package')
+      AND COALESCE(status::text, '') NOT IN ('refunded', 'cancelled')
+    ORDER BY bill_id DESC LIMIT 1
+  `, [patientId]);
+  const treatmentPackageConfirmed = tpRes.rows.length > 0 || pkgRes.rows.length > 0 || treatBillRes.rows.length > 0;
+
+  // 5. Treatment / Package Invoice Generated check (non-consultation bill)
+  const billsRes = await db.query(`
+    SELECT bill_id, bill_number, amount, final_amount, status, bill_type
+    FROM bills
+    WHERE patient_id = $1
+      AND bill_type != 'consultation'
+      AND COALESCE(status::text, '') NOT IN ('refunded', 'cancelled')
+    ORDER BY bill_id DESC
+  `, [patientId]);
+  const bills = billsRes.rows;
+  const billingCompleted = bills.length > 0;
+  const latestBill = bills[0] || null;
+  const billIds = bills.map(b => b.bill_id);
+
+  // 6. Payment or Outstanding Due Recorded check (strictly scoped to non-consultation bills)
+  let netPaid = 0;
+  let totalBilled = 0;
+  let balanceDue = 0;
+  let hasFormalDueRow = false;
+  let latestBillPaid = 0;
+  let latestBillDue = 0;
+
+  if (billingCompleted) {
+    totalBilled = roundMoney(bills.reduce((sum, b) => sum + parseFloat(b.final_amount || 0), 0));
+
+    const payAggRes = await db.query(`
+      SELECT
+        COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = ANY($1::int[]) AND py.status = 'success'), 0) -
+        COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = ANY($1::int[])), 0) AS net_paid,
+        COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = $2 AND py.status = 'success'), 0) -
+        COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = $2), 0) AS latest_net_paid
+    `, [billIds, latestBill.bill_id]);
+
+    netPaid = roundMoney(Math.max(0, parseFloat(payAggRes.rows[0]?.net_paid || 0)));
+    latestBillPaid = roundMoney(Math.max(0, parseFloat(payAggRes.rows[0]?.latest_net_paid || 0)));
+
+    const dueRes = await db.query(`
+      SELECT id, bill_id, due_amount, status
+      FROM due_patients
+      WHERE patient_id = $1 AND (bill_id = ANY($2::int[]) OR bill_id IS NULL)
+      ORDER BY id DESC
+    `, [patientId, billIds]);
+
+    const openDues = dueRes.rows.filter(d => String(d.status || '').toLowerCase() !== 'paid' && parseFloat(d.due_amount || 0) > 0);
+    hasFormalDueRow = openDues.length > 0;
+    balanceDue = Math.max(0, roundMoney(totalBilled - netPaid));
+    latestBillDue = Math.max(0, roundMoney(parseFloat(latestBill.final_amount || 0) - latestBillPaid));
+  }
+
+  const paymentOrDueRecorded = Boolean(billingCompleted && (netPaid > 0 || hasFormalDueRow));
+
+  let paymentStatus = 'unbilled';
+  if (billingCompleted) {
+    if (balanceDue <= 0.01 && (netPaid > 0 || totalBilled === 0)) {
+      paymentStatus = 'paid';
+    } else if (netPaid > 0) {
+      paymentStatus = 'partial';
+    } else if (hasFormalDueRow) {
+      paymentStatus = 'due_recorded';
+    } else {
+      paymentStatus = 'unpaid';
+    }
+  }
+
+  const checklist = {
+    doctor_consultation_completed: doctorConsultationCompleted,
+    diagnosis_reviewed: diagnosisReviewed,
+    prescription_reviewed: prescriptionReviewed,
+    treatment_package_confirmed: treatmentPackageConfirmed,
+    billing_completed: billingCompleted,
+    payment_or_due_recorded: paymentOrDueRecorded
+  };
+
+  const metadata = {
+    doctor_name: completedConsult?.doctor_name || completedAppt?.doctor_name || null,
+    diagnosis: diagnosisText,
+    primary_diagnosis: diagnosisText,
+    prescription_id: prescRes.rows[0]?.id || null,
+    prescription_items_count: prescriptionItemCount,
+    treatment_name: tpRes.rows[0]?.treatment_name || pkgRes.rows[0]?.package_name || null,
+    treatment_plans_count: tpRes.rows.length,
+    bill_id: latestBill?.bill_id || null,
+    bill_number: latestBill?.bill_number || null,
+    bill_final_amount: latestBill ? roundMoney(latestBill.final_amount) : 0,
+    total_billed: totalBilled,
+    payment_amount: latestBillPaid,
+    due_amount: latestBillDue,
+    total_paid: netPaid,
+    balance_due: balanceDue,
+    payment_status: paymentStatus
+  };
+
+  const allSatisfied = Object.values(checklist).every(val => val === true);
+
+  return {
+    patient,
+    checklist,
+    metadata,
+    allSatisfied
+  };
+}
+
 async function getPROChecklist(req, res) {
   try {
-    const patientId = parseInt(req.params.id);
+    const patientId = parseInt(req.params.id, 10);
     if (!patientId || isNaN(patientId)) {
       return res.status(400).json(formatResponse(false, null, 'Valid patient ID is required'));
     }
 
-    // 1. Doctor consultation completed check
-    const consultRes = await db.query(`
-      SELECT c.consultation_id, c.appointment_id, c.status, c.primary_diagnosis_text,
-             c.chief_complaint, u.full_name as doctor_name
-      FROM consultations c
-      LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE c.patient_id = $1 AND c.status = 'completed'
-      ORDER BY c.consultation_id DESC LIMIT 1
-    `, [patientId]);
-
-    const apptCheckRes = await db.query(`
-      SELECT a.appointment_id, a.status, u.full_name as doctor_name
-      FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE a.patient_id = $1 AND a.status IN ('doctor_completed', 'pro_pending', 'pro_completed', 'completed')
-      ORDER BY a.appointment_id DESC LIMIT 1
-    `, [patientId]);
-
-    const completedConsult = consultRes.rows[0] || null;
-    const completedAppt = apptCheckRes.rows[0] || null;
-    const doctorConsultationCompleted = !!(completedConsult || completedAppt);
-
-    // 2. Clinical Diagnosis Reviewed check
-    const diagRes = await db.query(`
-      SELECT c.primary_diagnosis_text, c.secondary_diagnosis_text, c.primary_diagnosis_id
-      FROM consultations c
-      WHERE c.patient_id = $1 AND (c.primary_diagnosis_text IS NOT NULL OR c.primary_diagnosis_id IS NOT NULL OR c.secondary_diagnosis_text IS NOT NULL)
-      ORDER BY c.consultation_id DESC LIMIT 1
-    `, [patientId]);
-    const diagnosisReviewed = diagRes.rows.length > 0;
-    const diagnosisText = diagRes.rows[0]?.primary_diagnosis_text || diagRes.rows[0]?.secondary_diagnosis_text || null;
-
-    // 3. Prescription Item Details Reviewed check
-    const prescRes = await db.query(`
-      SELECT p.id, COUNT(pi.id) as item_count
-      FROM prescriptions p
-      JOIN prescription_items pi ON p.id = pi.prescription_id
-      WHERE p.patient_id = $1
-      GROUP BY p.id
-      ORDER BY p.id DESC LIMIT 1
-    `, [patientId]);
-    const prescriptionReviewed = prescRes.rows.length > 0;
-    const prescriptionItemCount = prescRes.rows.length > 0 ? parseInt(prescRes.rows[0].item_count) : 0;
-
-    // 4. Treatment / Package Details Confirmed check
-    const tpRes = await db.query(`SELECT treatment_id, treatment_name FROM treatment_plans WHERE patient_id = $1 ORDER BY treatment_id DESC LIMIT 1`, [patientId]);
-    const pkgRes = await db.query(`SELECT package_id, package_name FROM packages WHERE patient_id = $1 ORDER BY package_id DESC LIMIT 1`, [patientId]);
-    const treatBillRes = await db.query(`SELECT bill_id, bill_number FROM bills WHERE patient_id = $1 AND bill_type IN ('treatment', 'package') ORDER BY bill_id DESC LIMIT 1`, [patientId]);
-    const treatmentPackageConfirmed = tpRes.rows.length > 0 || pkgRes.rows.length > 0 || treatBillRes.rows.length > 0;
-
-    // 5. Treatment / Package Invoice Generated check (non-consultation bill)
-    const billsRes = await db.query(`
-      SELECT bill_id, bill_number, amount, final_amount, status, bill_type
-      FROM bills
-      WHERE patient_id = $1 AND bill_type != 'consultation'
-      ORDER BY bill_id DESC LIMIT 1
-    `, [patientId]);
-    const billingCompleted = billsRes.rows.length > 0;
-    const latestBill = billsRes.rows[0] || null;
-
-    // 6. Payment or Outstanding Due Recorded check
-    const payRes = await db.query(`
-      SELECT payment_id, amount, payment_method, payment_date
-      FROM payments
-      WHERE patient_id = $1 AND status = 'success'
-      ORDER BY payment_id DESC LIMIT 1
-    `, [patientId]);
-    const dueRes = await db.query(`
-      SELECT id, due_amount, status
-      FROM due_patients
-      WHERE patient_id = $1
-      ORDER BY id DESC LIMIT 1
-    `, [patientId]);
-    const paymentOrDueRecorded = payRes.rows.length > 0 || dueRes.rows.length > 0;
-
-    const checklist = {
-      doctor_consultation_completed: doctorConsultationCompleted,
-      diagnosis_reviewed: diagnosisReviewed,
-      prescription_reviewed: prescriptionReviewed,
-      treatment_package_confirmed: treatmentPackageConfirmed,
-      billing_completed: billingCompleted,
-      payment_or_due_recorded: paymentOrDueRecorded
-    };
-
-    const metadata = {
-      doctor_name: completedConsult?.doctor_name || completedAppt?.doctor_name || null,
-      diagnosis: diagnosisText,
-      prescription_id: prescRes.rows[0]?.id || null,
-      prescription_items_count: prescriptionItemCount,
-      treatment_name: tpRes.rows[0]?.treatment_name || pkgRes.rows[0]?.package_name || null,
-      bill_id: latestBill?.bill_id || null,
-      bill_number: latestBill?.bill_number || null,
-      bill_final_amount: latestBill ? parseFloat(latestBill.final_amount) : 0,
-      payment_amount: payRes.rows[0] ? parseFloat(payRes.rows[0].amount) : 0,
-      due_amount: dueRes.rows[0] ? parseFloat(dueRes.rows[0].due_amount) : 0
-    };
-
-    const allSatisfied = Object.values(checklist).every(val => val === true);
+    const evaluated = await evaluatePROChecklist(patientId);
+    if (!evaluated) {
+      return res.status(404).json(formatResponse(false, null, 'Patient not found'));
+    }
+    if (isCrossBranchForbidden(req, evaluated.patient.branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access patient checklist from another branch'));
+    }
 
     return res.json(formatResponse(true, {
       patient_id: patientId,
-      checklist,
-      metadata,
-      ready_for_pro_completion: allSatisfied
+      checklist: evaluated.checklist,
+      metadata: evaluated.metadata,
+      ready_for_pro_completion: evaluated.allSatisfied
     }, 'PRO completion checklist retrieved successfully'));
   } catch (err) {
     console.error('getPROChecklist error:', err);
@@ -3145,27 +3643,40 @@ async function getPROChecklist(req, res) {
 
 async function completePRO(req, res) {
   try {
-    const patientId = parseInt(req.params.id);
+    const patientId = parseInt(req.params.id, 10);
     if (!patientId || isNaN(patientId)) {
       return res.status(400).json(formatResponse(false, null, 'Valid patient ID is required'));
     }
 
-    // Validate checklist (treatment/package billing required)
-    const billsRes = await db.query(`SELECT bill_id FROM bills WHERE patient_id = $1 AND bill_type != 'consultation'`, [patientId]);
-    const missingItems = [];
-    if (billsRes.rows.length === 0) missingItems.push('Treatment/Package billing invoice');
-
-    const payRes = await db.query(`SELECT payment_id FROM payments WHERE patient_id = $1 AND status = 'success'`, [patientId]);
-    const dueRes = await db.query(`SELECT id FROM due_patients WHERE patient_id = $1`, [patientId]);
-    if (payRes.rows.length === 0 && dueRes.rows.length === 0) {
-      missingItems.push('Payment collection or recorded outstanding due balance');
+    const evaluated = await evaluatePROChecklist(patientId);
+    if (!evaluated) {
+      return res.status(404).json(formatResponse(false, null, 'Patient not found'));
     }
+    if (isCrossBranchForbidden(req, evaluated.patient.branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot complete PRO handoff for patient from another branch'));
+    }
+
+    const { checklist } = evaluated;
+    const missingItems = [];
+    if (!checklist.doctor_consultation_completed) missingItems.push('Doctor Consultation Completed');
+    if (!checklist.billing_completed) missingItems.push('Treatment/Package billing invoice');
+    if (!checklist.payment_or_due_recorded) missingItems.push('Payment collection or recorded outstanding due balance');
 
     if (missingItems.length > 0) {
-      return res.status(422).json(formatResponse(false, { missing_items: missingItems }, 'PRO completion checklist incomplete. Please complete missing items before handoff to Pharmacy.'));
+      return res.status(422).json(formatResponse(false, {
+        missing_items: missingItems,
+        checklist
+      }, `PRO completion checklist incomplete (${missingItems.join(', ')}). Please complete missing items before handoff to Pharmacy.`));
     }
 
-    // Transition appointment status to pro_completed
+    // Idempotent check: if already completed and no pending appointment remains, return existing without duplicate mutations
+    const existingProCompleted = await db.query(`
+      SELECT * FROM appointments
+      WHERE patient_id = $1 AND status = 'pro_completed'
+      ORDER BY appointment_id DESC LIMIT 1
+    `, [patientId]);
+
+    // Transition pending appointment status to pro_completed (preserving all due_patients records untouched)
     const apptRes = await db.query(`
       UPDATE appointments
       SET status = 'pro_completed', updated_at = now()
@@ -3173,22 +3684,22 @@ async function completePRO(req, res) {
       RETURNING *
     `, [patientId]);
 
-    let updatedAppt = apptRes.rows[0] || null;
-    if (!updatedAppt) {
-      const existingAppt = await db.query(`
-        SELECT * FROM appointments
-        WHERE patient_id = $1 AND status = 'pro_completed'
-        ORDER BY appointment_id DESC LIMIT 1
-      `, [patientId]);
-      updatedAppt = existingAppt.rows[0] || null;
+    const updatedAppt = apptRes.rows[0] || existingProCompleted.rows[0] || null;
+    const alreadyCompleted = apptRes.rows.length === 0 && !!existingProCompleted.rows[0];
+
+    if (!alreadyCompleted) {
+      res.locals.auditEntry = { module: 'PRO Completion', action: 'Complete PRO Handoff', recordId: patientId, newValue: updatedAppt };
     }
 
-    res.locals.auditEntry = { module: 'PRO Completion', action: 'Complete PRO Handoff', recordId: patientId, newValue: updatedAppt };
     return res.json(formatResponse(true, {
       patient_id: patientId,
       appointment: updatedAppt,
-      pharmacy_queue_status: 'unlocked'
-    }, 'PRO completion verified successfully. Prescription released to Pharmacy queue.'));
+      pharmacy_queue_status: 'unlocked',
+      already_completed: alreadyCompleted,
+      balance_due: evaluated.metadata.balance_due
+    }, alreadyCompleted
+      ? 'PRO handoff already completed for this patient. Prescription is in Pharmacy queue.'
+      : 'PRO completion verified successfully. Prescription released to Pharmacy queue.'));
   } catch (err) {
     console.error('completePRO error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
@@ -3208,6 +3719,9 @@ async function getPatientHistory(req, res) {
       return res.status(404).json(formatResponse(false, null, 'Patient not found'));
     }
     const patient = ptRes.rows[0];
+    if (isCrossBranchForbidden(req, patient.branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access patient from another branch'));
+    }
 
     // All Appointments
     const apptsRes = await db.query(`
@@ -3330,13 +3844,22 @@ async function getBillDetails(req, res) {
     const billRes = await db.query(`
       SELECT b.*,
              p.full_name as patient_name, p.registration_id, p.mobile_number, p.age, p.gender,
+             p.branch_id as patient_branch_id,
              COALESCE(p.village, p.mandal, 'Karimnagar') as patient_location,
+             COALESCE(br.branch_name, 'Karimnagar Main Branch') as branch_name,
+             COALESCE(br.branch_code, 'KRM001') as branch_code,
+             br.address as branch_address,
+             br.phone_number as branch_phone,
+             br.email as branch_email,
+             cp.coupon_code,
              COALESCE(doc_u.full_name, 'Doctor') as doctor_name,
              d.specialization as doctor_specialization,
-             COALESCE(rec_u.full_name, 'PRO Desk') as created_by_name,
+             COALESCE(rec_u.full_name, rec_u.username, 'PRO Desk') as created_by_name,
              rec_u.employee_id as created_by_employee_id
       FROM bills b
       JOIN patients p ON b.patient_id = p.patient_id
+      LEFT JOIN branches br ON COALESCE(b.branch_id, p.branch_id, 1) = br.branch_id
+      LEFT JOIN coupons cp ON b.coupon_id = cp.id
       LEFT JOIN doctors d ON b.doctor_id = d.doctor_id
       LEFT JOIN users doc_u ON d.user_id = doc_u.user_id
       LEFT JOIN users rec_u ON b.created_by = rec_u.user_id
@@ -3348,6 +3871,9 @@ async function getBillDetails(req, res) {
     }
 
     const bill = billRes.rows[0];
+    if (isCrossBranchForbidden(req, bill.branch_id || bill.patient_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access invoice from another branch'));
+    }
 
     // Fetch line items from bill_items
     const itemsRes = await db.query(`
@@ -3357,12 +3883,15 @@ async function getBillDetails(req, res) {
       ORDER BY id ASC
     `, [billId]);
 
-    // Fetch payments
+    // Fetch payments with cashier name
     const paymentsRes = await db.query(`
-      SELECT payment_id, payment_method, amount, payment_date, status, received_by
-      FROM payments
-      WHERE bill_id = $1 AND status = 'success'
-      ORDER BY payment_id ASC
+      SELECT py.payment_id, py.payment_method, py.amount, py.payment_date, py.status, py.received_by,
+             COALESCE(pu.full_name, pu.username) as received_by_name,
+             pu.employee_id as received_by_employee_id
+      FROM payments py
+      LEFT JOIN users pu ON py.received_by = pu.user_id
+      WHERE py.bill_id = $1 AND py.status = 'success'
+      ORDER BY py.payment_id ASC
     `, [billId]);
 
     // Fetch dues
@@ -3376,6 +3905,8 @@ async function getBillDetails(req, res) {
     const totalPaid = paymentsRes.rows.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
     const finalAmount = parseFloat(bill.final_amount || 0);
     const remainingDue = dueRes.rows.length > 0 ? parseFloat(dueRes.rows[0].due_amount) : Math.max(0, finalAmount - totalPaid);
+    const latestPayment = paymentsRes.rows[paymentsRes.rows.length - 1] || null;
+    const cashierName = latestPayment?.received_by_name || bill.created_by_name || 'PRO Desk';
 
     const invoiceData = {
       ...bill,
@@ -3383,6 +3914,7 @@ async function getBillDetails(req, res) {
         { id: 1, charge_type: bill.bill_type === 'treatment' ? 'Treatment' : 'Package', description: `${bill.bill_type.toUpperCase()} Charges`, amount: bill.amount }
       ],
       payments: paymentsRes.rows,
+      cashier_name: cashierName,
       paid_amount: totalPaid,
       due_amount: remainingDue,
       payment_status: remainingDue <= 0 ? 'paid' : totalPaid > 0 ? 'partial' : 'unpaid'
@@ -3644,6 +4176,7 @@ async function updateProfile(req, res) {
 module.exports = {
   getDashboard,
   getPatientQueue,
+  getCompletedVisitRecord,
   searchPatients,
   getPatientOverview,
   createCounselling,

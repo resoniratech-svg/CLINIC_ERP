@@ -14,6 +14,7 @@ router.get('/dashboard', proController.getDashboard);
 
 // 2. Patient Queue & Search
 router.get('/queue', proController.getPatientQueue);
+router.get('/queue/:appointmentId/record', proController.getCompletedVisitRecord);
 router.get('/patients/search', proController.searchPatients);
 
 // 3. Patient 360° Overview & History

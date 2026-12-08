@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { CLINIC_INFO } = require('../config/clinicInfo');
 
 /**
  * Creates and returns a Nodemailer transporter based on environment configuration.
@@ -94,6 +95,10 @@ ${formattedTime}
 Request IP: ${ip}
 
 For security, if you did not initiate this request, investigate the account immediately.
+
+${CLINIC_INFO.brandName} — ${CLINIC_INFO.defaultBranchName}
+${CLINIC_INFO.fullAddress}
+Phone: ${CLINIC_INFO.phoneDisplay} | Email: ${CLINIC_INFO.email}
 `.trim();
 
   const htmlContent = `
@@ -166,8 +171,9 @@ For security, if you did not initiate this request, investigate the account imme
       </table>
     </div>
     <div class="footer">
-      This is an automated security message from WeCare Homoeopathy Clinic ERP.<br>
-      If you did not request this password recovery, please inspect the system audit logs immediately.
+      This is an automated security message from ${CLINIC_INFO.brandName} ERP.<br>
+      ${CLINIC_INFO.fullAddress}<br>
+      Phone: ${CLINIC_INFO.phoneDisplay} &bull; Email: <a href="mailto:${CLINIC_INFO.email}" style="color:#64748b;">${CLINIC_INFO.email}</a>
     </div>
   </div>
 </body>

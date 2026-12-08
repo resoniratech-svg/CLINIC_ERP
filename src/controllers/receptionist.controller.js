@@ -2642,12 +2642,48 @@ async function getPatientInvoices(req, res) {
              COALESCE(u.full_name, 'Doctor') as doctor_name,
              d.specialization,
              d.qualification,
-             COALESCE(rec.full_name, rec.username, 'Reception Desk') as cashier_name,
-             rec.employee_id as cashier_employee_id,
+             COALESCE(br.branch_name, 'Karimnagar Main Branch') as branch_name,
+             COALESCE(br.branch_code, 'KRM001') as branch_code,
+             br.address as branch_address,
+             br.phone_number as branch_phone,
+             br.email as branch_email,
+             cp.coupon_code,
              COALESCE(
-               (SELECT py.payment_method FROM payments py WHERE py.bill_id = b.bill_id ORDER BY py.payment_id DESC LIMIT 1),
+               (SELECT COALESCE(pu.full_name, pu.username)
+                FROM payments py
+                JOIN users pu ON py.received_by = pu.user_id
+                WHERE py.bill_id = b.bill_id AND py.status = 'success'
+                ORDER BY py.payment_id DESC LIMIT 1),
+               rec.full_name, rec.username, 'Reception Desk'
+             ) as cashier_name,
+             COALESCE(
+               (SELECT pu.employee_id
+                FROM payments py
+                JOIN users pu ON py.received_by = pu.user_id
+                WHERE py.bill_id = b.bill_id AND py.status = 'success'
+                ORDER BY py.payment_id DESC LIMIT 1),
+               rec.employee_id
+             ) as cashier_employee_id,
+             COALESCE(
+               (SELECT STRING_AGG(DISTINCT UPPER(py.payment_method::text), ' + ')
+                FROM payments py
+                WHERE py.bill_id = b.bill_id AND py.status = 'success'),
+               (SELECT py.payment_method::text FROM payments py WHERE py.bill_id = b.bill_id ORDER BY py.payment_id DESC LIMIT 1),
                'cash'
              ) as payment_method,
+             (SELECT MAX(py.payment_id) FROM payments py WHERE py.bill_id = b.bill_id AND py.status = 'success') as latest_payment_id,
+             COALESCE(
+               (SELECT JSON_AGG(
+                 JSON_BUILD_OBJECT(
+                   'payment_id', py.payment_id,
+                   'payment_method', py.payment_method,
+                   'amount', py.amount,
+                   'payment_date', py.payment_date,
+                   'received_by_name', COALESCE(pu.full_name, pu.username)
+                 ) ORDER BY py.payment_id ASC
+               ) FROM payments py LEFT JOIN users pu ON py.received_by = pu.user_id WHERE py.bill_id = b.bill_id AND py.status = 'success'),
+               '[]'::json
+             ) as payments,
              COALESCE(
                (SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = b.bill_id AND py.status = 'success'),
                0
@@ -2660,9 +2696,11 @@ async function getPatientInvoices(req, res) {
              a.appointment_time,
              a.appointment_type
       FROM bills b
+      LEFT JOIN branches br ON COALESCE(b.branch_id, $3, 1) = br.branch_id
       LEFT JOIN doctors d ON b.doctor_id = d.doctor_id
       LEFT JOIN users u ON d.user_id = u.user_id
       LEFT JOIN users rec ON b.created_by = rec.user_id
+      LEFT JOIN coupons cp ON b.coupon_id = cp.id
       LEFT JOIN LATERAL (
         SELECT ap.appointment_id,
                TO_CHAR(ap.appointment_date, 'YYYY-MM-DD') as appointment_date,
@@ -2681,10 +2719,15 @@ async function getPatientInvoices(req, res) {
           ELSE 1
         END,
         b.bill_id DESC
-    `, [patientId, targetInvoiceParam]);
+    `, [patientId, targetInvoiceParam, patient.branch_id || 1]);
 
     let invoices = billsRes.rows;
     if (invoices.length === 0) {
+      const brRes = await db.query(
+        `SELECT branch_name, branch_code, address as branch_address, phone_number as branch_phone, email as branch_email FROM branches WHERE branch_id = $1 LIMIT 1`,
+        [patient.branch_id || req.user.branch_id || 1]
+      );
+      const br = brRes.rows[0] || {};
       const apptRes = await db.query(`
         SELECT a.appointment_id,
                TO_CHAR(a.appointment_date, 'YYYY-MM-DD') as appointment_date,
@@ -2716,9 +2759,15 @@ async function getPatientInvoices(req, res) {
           created_at: appt.created_at || new Date(),
           doctor_name: appt.doctor_name,
           specialization: appt.specialization,
+          branch_name: br.branch_name || 'Karimnagar Main Branch',
+          branch_code: br.branch_code || 'KRM001',
+          branch_address: br.branch_address || null,
+          branch_phone: br.branch_phone || null,
+          branch_email: br.branch_email || null,
           cashier_name: req.user.full_name || req.user.username,
           cashier_employee_id: req.user.employee_id || 'REC_OPD',
           payment_method: 'cash',
+          payments: [],
           paid_amount: fee,
           due_amount: 0,
           appointment_date: appt.appointment_date,

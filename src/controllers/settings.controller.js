@@ -61,14 +61,14 @@ async function updateHospitalSettings(req, res) {
       return res.json(formatResponse(true, result.rows[0], 'Hospital setting updated successfully'));
     }
 
-    if (setting_value !== undefined && !setting_key) {
+    if (setting_value !== undefined && !setting_key && Object.keys(req.body).length === 1) {
       return res.status(400).json(formatResponse(false, null, 'setting_key is required'));
     }
 
     if (typeof req.body === 'object' && Object.keys(req.body).length > 0) {
       const updatedRows = [];
       for (const [key, value] of Object.entries(req.body)) {
-        if (key && typeof value !== 'undefined') {
+        if (key && key !== 'setting_value' && key !== 'setting_key' && typeof value !== 'undefined') {
           const result = await db.query(`
             INSERT INTO hospital_settings (setting_key, setting_value)
             VALUES ($1, $2)

@@ -3,6 +3,8 @@ const path = require('path');
 const db = require('./index');
 const bcrypt = require('bcryptjs');
 
+const { CLINIC_INFO } = require('../config/clinicInfo');
+
 async function seed() {
   console.log('Checking and initializing database schema...');
   const schemaPath = path.join(__dirname, '../../schema.sql');
@@ -31,10 +33,16 @@ async function seed() {
 
   // Ensure default branch
   await db.query(`
-    INSERT INTO branches (branch_id, branch_name, branch_code, address, phone_number, status)
-    VALUES (1, 'Hyderabad Main Branch', 'HYD001', 'Hyderabad, Telangana', '9876543210', 'active')
+    INSERT INTO branches (branch_id, branch_name, branch_code, address, phone_number, email, status)
+    VALUES (1, $1, $2, $3, $4, $5, 'active')
     ON CONFLICT (branch_id) DO NOTHING;
-  `);
+  `, [
+    CLINIC_INFO.defaultBranchName,
+    CLINIC_INFO.defaultBranchCode,
+    CLINIC_INFO.fullAddress,
+    CLINIC_INFO.phoneDisplay,
+    CLINIC_INFO.email
+  ]);
 
   // Seed Super Admin
   const passHash = await bcrypt.hash('SuperAdmin@123', 10);
@@ -309,11 +317,13 @@ async function seed() {
 
   // Default Hospital Settings
   const defaultSettings = [
-    ['hospital_name', 'Hyderabad City Hospital'],
-    ['hospital_logo', '/assets/logo.png'],
-    ['hospital_phone', '040-12345678'],
-    ['hospital_email', 'contact@cityhospital.com'],
-    ['hospital_address', 'Main Road, Hyderabad'],
+    ['hospital_name', CLINIC_INFO.brandName],
+    ['hospital_display_name', CLINIC_INFO.receiptClinicTitle],
+    ['clinic_city_header', CLINIC_INFO.defaultBranchCity],
+    ['hospital_logo', CLINIC_INFO.logoPublicPath],
+    ['hospital_phone', CLINIC_INFO.phoneDisplay],
+    ['hospital_email', CLINIC_INFO.email],
+    ['hospital_address', CLINIC_INFO.fullAddress],
     ['appointment_slot_duration', '15'],
     ['registration_prefix', 'REG-'],
     ['invoice_prefix', 'INV-'],
