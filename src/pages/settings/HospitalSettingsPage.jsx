@@ -4,6 +4,7 @@ import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { Modal } from '../../components/common/Modal';
 import { useToast } from '../../context/ToastContext';
 import { Sliders, Building, Plus, CheckCircle2, MapPin, Layers, Search, Activity, Edit2, Power, Check, X, Building2 } from 'lucide-react';
+import { CLINIC_INFO } from '../../config/clinicInfo';
 
 export const HospitalSettingsPage = () => {
   const [activeTab, setActiveTab] = useState('hospital');
@@ -75,9 +76,9 @@ export const HospitalSettingsPage = () => {
   const handleUpdateSettings = async (e) => {
     e.preventDefault();
     if (settings.hospital_phone) {
-      const cleanPhone = String(settings.hospital_phone).trim().replace(/\D/g, '');
-      if (cleanPhone && !/^[0-9]{10}$/.test(cleanPhone)) {
-        showToast('Official Contact Phone must be exactly 10 digits', 'warning');
+      const digitsOnly = String(settings.hospital_phone).trim().replace(/\D/g, '');
+      if (digitsOnly.length < 10) {
+        showToast('Official Contact Phone must include at least 10 digits', 'warning');
         return;
       }
     }
@@ -225,16 +226,11 @@ export const HospitalSettingsPage = () => {
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Official Contact Phone</label>
                     <input
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={10}
+                      type="text"
+                      maxLength={80}
+                      placeholder={CLINIC_INFO.phoneDisplay}
                       value={settings.hospital_phone || ''}
-                      onChange={(e) => setSettings({ ...settings, hospital_phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                      onPaste={(e) => {
-                        e.preventDefault();
-                        const text = e.clipboardData?.getData('text') || '';
-                        setSettings({ ...settings, hospital_phone: text.replace(/\D/g, '').slice(0, 10) });
-                      }}
+                      onChange={(e) => setSettings({ ...settings, hospital_phone: e.target.value })}
                       className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                     />
                   </div>
@@ -243,6 +239,7 @@ export const HospitalSettingsPage = () => {
                     <label className="block font-semibold text-slate-700 mb-1">Contact Email</label>
                     <input
                       type="email"
+                      placeholder={CLINIC_INFO.email}
                       value={settings.hospital_email || ''}
                       onChange={(e) => setSettings({ ...settings, hospital_email: e.target.value })}
                       className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -251,8 +248,9 @@ export const HospitalSettingsPage = () => {
 
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Clinic Address</label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
+                      placeholder={CLINIC_INFO.fullAddress}
                       value={settings.hospital_address || ''}
                       onChange={(e) => setSettings({ ...settings, hospital_address: e.target.value })}
                       className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"

@@ -1,6 +1,6 @@
 /* global URLSearchParams */
-import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   User,
   Stethoscope,
@@ -38,18 +38,26 @@ import { PROPaymentModal } from '../../components/common/PROPaymentModal';
 import { RefundSlipModal } from './RefundSlipModal';
 import { formatCurrency, roundMoney, safeSubtract } from '../../utils/moneyUtils';
 
+const ALLOWED_OVERVIEW_TABS = ['clinical', 'billing_review', 'financials', 'history', 'crm', 'checklist'];
+
 export const PROPatientOverviewPage = () => {
   const { id: paramPatientId } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
+
+  const urlTabParam = searchParams.get('tab');
+  const initialTab = ALLOWED_OVERVIEW_TABS.includes(urlTabParam) ? urlTabParam : 'clinical';
 
   const [patientId, setPatientId] = useState(paramPatientId || null);
   const [overview, setOverview] = useState(null);
   const [checklist, setChecklist] = useState(null);
   const [loading, setLoading] = useState(!!paramPatientId);
   const [completing, setCompleting] = useState(false);
-  const [activeTab, setActiveTab] = useState('clinical'); // clinical | prescription | packages | financials | history | crm | checklist
+  const completeLockRef = useRef(false);
+  const [activeTab, setActiveTab] = useState(initialTab); // clinical | billing_review | financials | history | crm | checklist
   const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
+  const [selectedReceiptPaymentId, setSelectedReceiptPaymentId] = useState(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
 
   // Inline payment modal state (replaces navigation to /pro/payments)
@@ -118,26 +126,63 @@ export const PROPatientOverviewPage = () => {
   }, [showToast]);
 
   useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t && ALLOWED_OVERVIEW_TABS.includes(t)) {
+      setActiveTab(t);
+    }
+  }, [searchParams]);
+
+  const handleSelectTab = useCallback((tabId) => {
+    setActiveTab(tabId);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', tabId);
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
     if (patientId) {
       loadOverview(patientId);
     }
   }, [patientId, loadOverview]);
 
   const handleCompletePRO = async () => {
-    if (!patientId) return;
+    if (!patientId || completeLockRef.current || completing) return;
+
+    const checklistFlags = checklist?.checklist || {};
+    const pendingGateLabels = [
+      !checklistFlags.doctor_consultation_completed && 'Doctor Consultation Completed',
+      !checklistFlags.diagnosis_reviewed && 'Clinical Diagnosis Reviewed',
+      !checklistFlags.prescription_reviewed && 'Prescription Item Details Reviewed',
+      !checklistFlags.treatment_package_confirmed && 'Treatment Plan Details Confirmed',
+      !checklistFlags.billing_completed && 'Treatment / Package Invoice Generated',
+      !checklistFlags.payment_or_due_recorded && 'Payment or Outstanding Due Recorded'
+    ].filter(Boolean);
+
+    if (checklist && pendingGateLabels.length > 0) {
+      showToast(`Pending checklist item(s): ${pendingGateLabels.join(', ')}. Complete them before releasing to Pharmacy.`, 'error');
+      handleSelectTab('checklist');
+      return;
+    }
+
+    completeLockRef.current = true;
     setCompleting(true);
     try {
       const res = await proApi.completePRO(patientId);
       if (res.success) {
-        showToast('PRO Completion successful! Prescription released to Pharmacy queue.', 'success');
+        showToast(res.message || 'PRO Completion successful! Prescription released to Pharmacy queue.', 'success');
         // Refresh checklist & overview
-        loadOverview(patientId);
+        await loadOverview(patientId);
       }
     } catch (err) {
-      showToast(err.message || 'Checklist incomplete. Complete treatment billing & payment first.', 'error');
+      const serverMissing = err.response?.data?.data?.missing_items;
+      const detail = Array.isArray(serverMissing) && serverMissing.length > 0
+        ? `Pending checklist item(s): ${serverMissing.join(', ')}`
+        : (err.response?.data?.message || err.message || 'Checklist incomplete. Complete treatment billing & payment first.');
+      showToast(detail, 'error');
       // Switch to checklist tab to show missing items
-      setActiveTab('checklist');
+      handleSelectTab('checklist');
     } finally {
+      completeLockRef.current = false;
       setCompleting(false);
     }
   };
@@ -228,7 +273,62 @@ export const PROPatientOverviewPage = () => {
   const isReadyForHandoff = checklist?.ready_for_pro_completion;
 
   // proBills — plain computed value (not a hook — hooks cannot appear after conditional early returns)
-  const proBills = (financials?.bills || []).filter(b => b.bill_type !== 'consultation');
+  const proBills = (financials?.bills || []).filter(b => b.bill_type !== 'consultation' && b.status !== 'refunded' && b.status !== 'cancelled');
+  const computedTotalPaid = roundMoney(proBills.reduce((sum, b) => sum + parseFloat(b.paid_amount || 0), 0));
+  const computedTotalBilled = roundMoney(proBills.reduce((sum, b) => sum + parseFloat(b.final_amount || 0), 0));
+  const computedBalanceDue = Math.max(0, safeSubtract(computedTotalBilled, computedTotalPaid));
+  const totalOutstandingDue = checklist?.metadata?.balance_due !== undefined
+    ? roundMoney(Math.max(computedBalanceDue, Number(checklist.metadata.balance_due) || 0))
+    : computedBalanceDue;
+
+  // Build prefilled Create Bill URL preserving treatment plans, prescriptions, packages, and returnTo target
+  const buildPrefilledCreateBillUrl = (returnTab = 'checklist') => {
+    const params = new URLSearchParams();
+    params.set('patient_id', patient?.patient_id || patientId);
+    if (consultation?.doctor_id) params.set('doctor_id', consultation.doctor_id);
+
+    const activeUnbilledPlans = (treatment_plans || []).filter(tp => tp.billing_status !== 'billed');
+    const candidatePlans = activeUnbilledPlans.length > 0 ? activeUnbilledPlans : (treatment_plans || []);
+    const activePkg = (crm?.packages || []).find(pk => pk.payment_status !== 'paid');
+
+    if (activePkg && candidatePlans.length === 0) {
+      params.set('bill_type', 'package');
+      params.set('package_id', activePkg.package_id);
+    } else {
+      params.set('bill_type', 'treatment');
+    }
+
+    if (prescription?.prescription_id && (prescription?.items?.length || 0) > 0) {
+      params.set('prescription_id', prescription.prescription_id);
+      params.set('rx_items', JSON.stringify((prescription.items || []).map(item => ({
+        id: item.id,
+        medicine_name: getMedicineName(item),
+        quantity: item.quantity ?? 1,
+        dosage: item.dosage ?? '',
+        frequency: item.frequency ?? '',
+        duration_days: item.duration_days ?? ''
+      }))));
+    }
+
+    if (candidatePlans.length > 0) {
+      params.set('tp_items', JSON.stringify(candidatePlans.map(tp => ({
+        treatment_id: tp.treatment_id,
+        treatment_name: tp.treatment_name,
+        treatment_type: tp.treatment_type || 'Treatment',
+        doctor_id: tp.doctor_id || consultation?.doctor_id || '',
+        duration: tp.duration ?? '',
+        duration_unit: tp.duration_unit ?? 'days',
+        amount: ''
+      }))));
+      if (candidatePlans.length === 1) {
+        params.set('treatment_name', candidatePlans[0].treatment_name);
+        params.set('treatment_type', candidatePlans[0].treatment_type || 'Treatment');
+      }
+    }
+
+    params.set('returnTo', `/pro/patients/${patient?.patient_id || patientId}?tab=${returnTab}`);
+    return `/pro/billing/new?${params.toString()}`;
+  };
 
   // Compute operational stage
   const apptStatus = appointment?.appointment_status || appointment?.status || 'booked';
@@ -296,7 +396,7 @@ export const PROPatientOverviewPage = () => {
               {patient?.full_name?.charAt(0) || 'P'}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg font-black text-slate-900">{patient?.full_name}</h1>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#1565C0] border border-blue-200">
                   ID: #{patient?.patient_id}
@@ -304,6 +404,16 @@ export const PROPatientOverviewPage = () => {
                 <span className="font-mono text-xs font-bold text-slate-500">
                   {patient?.registration_id}
                 </span>
+                {totalOutstandingDue > 0.01 && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('financials')}
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-red-100 text-red-700 border border-red-200 hover:bg-red-200/70 transition cursor-pointer"
+                    title="View Billing & Dues"
+                  >
+                    Due: {formatCurrency(totalOutstandingDue)}
+                  </button>
+                )}
               </div>
               <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 flex-wrap">
                 <span>{patient?.age ? `${patient.age} yrs` : 'Age N/A'}</span>
@@ -333,7 +443,7 @@ export const PROPatientOverviewPage = () => {
               </button>
             )}
             <Link
-              to={`/pro/billing/new?patient_id=${patient.patient_id}${consultation?.doctor_id ? `&doctor_id=${consultation.doctor_id}` : ''}`}
+              to={buildPrefilledCreateBillUrl('checklist')}
               className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-xl font-bold text-xs transition border border-blue-200/60"
             >
               Create Bill
@@ -341,7 +451,7 @@ export const PROPatientOverviewPage = () => {
             <button
               onClick={handleCompletePRO}
               disabled={completing}
-              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl font-bold text-xs shadow-xs transition ${
+              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl font-bold text-xs shadow-xs transition disabled:opacity-60 cursor-pointer ${
                 isReadyForHandoff
                   ? 'btn-brand-gradient text-white shadow-red-500/20'
                   : 'bg-[#1565C0] hover:bg-[#0D47A1] text-white'
@@ -448,7 +558,7 @@ export const PROPatientOverviewPage = () => {
           return (
             <button
               key={tab.id}
-              onClick={() => { setActiveTab(tab.id); if (tab.id === 'billing_review') initBillingReviewOnce(); }}
+              onClick={() => { handleSelectTab(tab.id); if (tab.id === 'billing_review') initBillingReviewOnce(); }}
               className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${
                 isTabActive
                   ? 'bg-[#D32F2F] text-white shadow-xs shadow-red-500/20'
@@ -639,6 +749,7 @@ export const PROPatientOverviewPage = () => {
               params.set('treatment_type', selectedTp[0].treatment_type || 'Treatment');
             }
           }
+          params.set('returnTo', `/pro/patients/${patient.patient_id}?tab=checklist`);
           navigate(`/pro/billing/new?${params.toString()}`);
         };
 
@@ -959,13 +1070,32 @@ export const PROPatientOverviewPage = () => {
                 </p>
               </div>
               <Link
-                to={`/pro/billing/new?patient_id=${patient.patient_id}${consultation?.doctor_id ? `&doctor_id=${consultation.doctor_id}` : ''}`}
+                to={buildPrefilledCreateBillUrl('financials')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 btn-brand-gradient rounded-xl text-xs font-bold text-white transition shadow-xs shrink-0 self-start sm:self-auto"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New Treatment Bill</span>
               </Link>
             </div>
+
+            {proBills.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Billed</span>
+                  <span className="font-mono font-black text-slate-900">{formatCurrency(computedTotalBilled)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Paid</span>
+                  <span className="font-mono font-black text-emerald-700">{formatCurrency(computedTotalPaid)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Due Amount</span>
+                  <span className={`font-mono font-black ${totalOutstandingDue > 0.01 ? 'text-red-600' : 'text-emerald-700'}`}>
+                    {formatCurrency(totalOutstandingDue)}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Unbilled Treatment Plans Notification Callout */}
             {treatment_plans && treatment_plans.length > 0 && (
@@ -1185,6 +1315,7 @@ export const PROPatientOverviewPage = () => {
                         <th className="py-2.5 px-3">Method</th>
                         <th className="py-2.5 px-3 text-right">Amount</th>
                         <th className="py-2.5 px-3 text-center">Status</th>
+                        <th className="py-2.5 px-3 text-right">Receipt</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1215,6 +1346,22 @@ export const PROPatientOverviewPage = () => {
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Partially Refunded ({formatCurrency(refunded)})</span>
                               ) : (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">Success</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              {p.bill_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedInvoiceId(p.bill_id);
+                                    setSelectedReceiptPaymentId(p.payment_id);
+                                    setShowInvoiceModal(true);
+                                  }}
+                                  className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                                >
+                                  <Receipt className="w-3 h-3" />
+                                  <span>Receipt</span>
+                                </button>
                               )}
                             </td>
                           </tr>
@@ -1573,7 +1720,7 @@ export const PROPatientOverviewPage = () => {
             <button
               onClick={handleCompletePRO}
               disabled={completing}
-              className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition cursor-pointer ${
+              className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition cursor-pointer disabled:opacity-60 ${
                 isReadyForHandoff ? 'btn-brand-gradient' : 'bg-[#1565C0] hover:bg-[#0D47A1]'
               }`}
             >
@@ -1582,91 +1729,177 @@ export const PROPatientOverviewPage = () => {
           </div>
 
           <div className="space-y-2.5 text-xs">
-            {[
-              {
-                key: 'doctor_consultation_completed',
-                label: 'Doctor Consultation Completed',
-                subtitle: checklist?.metadata?.doctor_name
-                  ? `Consulting: Dr. ${checklist.metadata.doctor_name}`
-                  : consultation?.doctor_name
-                  ? `Consulting: Dr. ${consultation.doctor_name}`
-                  : 'Assigned Consulting Doctor'
-              },
-              {
-                key: 'diagnosis_reviewed',
-                label: 'Clinical Diagnosis Reviewed',
-                subtitle: checklist?.metadata?.primary_diagnosis
-                  ? `Diagnosis: ${checklist.metadata.primary_diagnosis}`
-                  : consultation?.primary_diagnosis_text
-                  ? `Diagnosis: ${consultation.primary_diagnosis_text}`
-                  : 'Clinical diagnosis confirmed'
-              },
-              {
-                key: 'prescription_reviewed',
-                label: 'Prescription Item Details Reviewed',
-                subtitle: checklist?.metadata?.prescription_id
-                  ? `Prescription #${checklist.metadata.prescription_id} (${checklist.metadata.prescription_items_count || 0} items)`
-                  : prescription?.prescription_id
-                  ? `Prescription #${prescription.prescription_id} (${prescription.items?.length || 0} items)`
-                  : 'Prescription item review'
-              },
-              {
-                key: 'treatment_package_confirmed',
-                label: 'Treatment Plan Details Confirmed',
-                subtitle: (crm?.packages?.length || 0) > 0
-                  ? `${(checklist?.metadata?.treatment_plans_count || treatment_plans?.length || 0)} Treatment Plan(s) / ${crm.packages.length} Package(s)`
-                  : `${(checklist?.metadata?.treatment_plans_count || treatment_plans?.length || 0)} Prescribed Treatment Plan(s)`
-              },
-              {
-                key: 'billing_completed',
-                label: 'Treatment / Package Invoice Generated',
-                subtitle: checklist?.metadata?.bill_number
-                  ? `Invoice #${checklist.metadata.bill_number} · Total: ${formatCurrency(checklist.metadata.bill_final_amount)}`
-                  : proBills?.[0]?.bill_number
-                  ? `Invoice #${proBills[0].bill_number} · Total: ${formatCurrency(proBills[0].final_amount)}`
-                  : 'Treatment billing generated'
-              },
-              {
-                key: 'payment_or_due_recorded',
-                label: 'Payment or Outstanding Due Recorded',
-                subtitle: checklist?.metadata?.bill_number
-                  ? `Recorded: ${formatCurrency(checklist.metadata.payment_amount)} paid / ${formatCurrency(checklist.metadata.due_amount)} balance due`
-                  : proBills?.[0]
-                  ? `Recorded: ${formatCurrency(proBills[0].paid_amount)} paid / ${formatCurrency(Math.max(0, proBills[0].final_amount - proBills[0].paid_amount))} balance due`
-                  : 'Payment or due recorded'
-              },
-            ].map(item => {
-              const ok = checklist?.checklist?.[item.key];
-              return (
-                <div
-                  key={item.key}
-                  className={`p-3.5 rounded-xl border flex items-center justify-between ${
-                    ok
-                      ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
-                      : 'bg-amber-50/60 border-amber-200 text-amber-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    {ok ? (
-                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                    )}
-                    <div>
-                      <div className="font-bold text-slate-900">{item.label}</div>
-                      <div className={`text-[11px] mt-0.5 ${ok ? 'text-emerald-700' : 'text-amber-700'}`}>
-                        {item.subtitle}
+            {(() => {
+              const latestBill = proBills?.[0] || null;
+              const billingDone = Boolean(checklist?.checklist?.billing_completed);
+              const metaPaid = checklist?.metadata?.total_paid ?? checklist?.metadata?.payment_amount;
+              const metaDue = checklist?.metadata?.balance_due ?? checklist?.metadata?.due_amount;
+              const resolvedPaid = roundMoney(metaPaid !== undefined ? Number(metaPaid) : computedTotalPaid);
+              const resolvedDue = Math.max(0, roundMoney(metaDue !== undefined ? Number(metaDue) : computedBalanceDue));
+
+              const paymentSubtext = (() => {
+                if (!checklist?.checklist?.payment_or_due_recorded) {
+                  return billingDone
+                    ? 'Click to record payment or outstanding due'
+                    : 'Generate invoice first, then record payment or due';
+                }
+                if (resolvedDue <= 0.01) {
+                  return resolvedPaid > 0 ? `Fully Paid · ${formatCurrency(resolvedPaid)}` : 'Fully Paid';
+                }
+                if (resolvedPaid > 0) {
+                  return `Paid: ${formatCurrency(resolvedPaid)} | Due: ${formatCurrency(resolvedDue)}`;
+                }
+                return `Outstanding Due Recorded: ${formatCurrency(resolvedDue)}`;
+              })();
+
+              const handlePendingInvoiceClick = () => {
+                navigate(buildPrefilledCreateBillUrl('checklist'));
+              };
+
+              const handlePendingPaymentClick = () => {
+                if (!billingDone && proBills.length === 0) {
+                  showToast('Generate the treatment/package invoice first', 'warning');
+                  navigate(buildPrefilledCreateBillUrl('checklist'));
+                  return;
+                }
+                const targetBill = proBills.find(b => safeSubtract(b.final_amount, b.paid_amount) > 0.01) || latestBill;
+                const billIdToPay = targetBill?.bill_id || checklist?.metadata?.bill_id;
+                if (!billIdToPay) {
+                  showToast('Generate the treatment/package invoice first', 'warning');
+                  navigate(buildPrefilledCreateBillUrl('checklist'));
+                  return;
+                }
+                const targetPaid = parseFloat(targetBill?.paid_amount || 0);
+                const billingSegment = targetPaid > 0 ? 'partial-due' : 'pending';
+                const returnTo = encodeURIComponent(`/pro/patients/${patient.patient_id}?tab=checklist`);
+                navigate(`/pro/billing/${billingSegment}?bill_id=${billIdToPay}&returnTo=${returnTo}`);
+              };
+
+              const rows = [
+                {
+                  key: 'doctor_consultation_completed',
+                  label: 'Doctor Consultation Completed',
+                  subtitle: checklist?.metadata?.doctor_name
+                    ? `Consulting: Dr. ${checklist.metadata.doctor_name}`
+                    : consultation?.doctor_name
+                    ? `Consulting: Dr. ${consultation.doctor_name}`
+                    : 'Assigned Consulting Doctor'
+                },
+                {
+                  key: 'diagnosis_reviewed',
+                  label: 'Clinical Diagnosis Reviewed',
+                  subtitle: (checklist?.metadata?.primary_diagnosis || checklist?.metadata?.diagnosis)
+                    ? `Diagnosis: ${checklist.metadata.primary_diagnosis || checklist.metadata.diagnosis}`
+                    : consultation?.primary_diagnosis_text
+                    ? `Diagnosis: ${consultation.primary_diagnosis_text}`
+                    : 'Clinical diagnosis confirmed'
+                },
+                {
+                  key: 'prescription_reviewed',
+                  label: 'Prescription Item Details Reviewed',
+                  subtitle: checklist?.metadata?.prescription_id
+                    ? `Prescription #${checklist.metadata.prescription_id} (${checklist.metadata.prescription_items_count || 0} items)`
+                    : prescription?.prescription_id
+                    ? `Prescription #${prescription.prescription_id} (${prescription.items?.length || 0} items)`
+                    : 'Prescription item review'
+                },
+                {
+                  key: 'treatment_package_confirmed',
+                  label: 'Treatment Plan Details Confirmed',
+                  subtitle: (crm?.packages?.length || 0) > 0
+                    ? `${(checklist?.metadata?.treatment_plans_count || treatment_plans?.length || 0)} Treatment Plan(s) / ${crm.packages.length} Package(s)`
+                    : `${(checklist?.metadata?.treatment_plans_count || treatment_plans?.length || 0)} Prescribed Treatment Plan(s)`
+                },
+                {
+                  key: 'billing_completed',
+                  label: 'Treatment / Package Invoice Generated',
+                  subtitle: checklist?.metadata?.bill_number
+                    ? `Invoice #${checklist.metadata.bill_number} · Total: ${formatCurrency(checklist.metadata.bill_final_amount)}`
+                    : latestBill?.bill_number
+                    ? `Invoice #${latestBill.bill_number} · Total: ${formatCurrency(latestBill.final_amount)}`
+                    : 'Treatment billing generated',
+                  pendingActionLabel: 'Generate Invoice',
+                  onPendingClick: handlePendingInvoiceClick,
+                  onCompletedClick: (latestBill?.bill_id || checklist?.metadata?.bill_id)
+                    ? () => {
+                        setSelectedInvoiceId(latestBill?.bill_id || checklist?.metadata?.bill_id);
+                        setSelectedReceiptPaymentId(null);
+                        setShowInvoiceModal(true);
+                      }
+                    : null
+                },
+                {
+                  key: 'payment_or_due_recorded',
+                  label: 'Payment or Outstanding Due Recorded',
+                  subtitle: paymentSubtext,
+                  pendingActionLabel: 'Record Payment',
+                  onPendingClick: handlePendingPaymentClick
+                }
+              ];
+
+              return rows.map(item => {
+                const ok = Boolean(checklist?.checklist?.[item.key]);
+                const isInteractivePending = !ok && typeof item.onPendingClick === 'function';
+                const isInteractiveCompleted = ok && typeof item.onCompletedClick === 'function';
+                const isInteractive = isInteractivePending || isInteractiveCompleted;
+                const onRowActivate = isInteractivePending
+                  ? item.onPendingClick
+                  : isInteractiveCompleted
+                  ? item.onCompletedClick
+                  : undefined;
+
+                return (
+                  <div
+                    key={item.key}
+                    role={isInteractive ? 'button' : undefined}
+                    tabIndex={isInteractive ? 0 : undefined}
+                    onClick={onRowActivate}
+                    onKeyDown={isInteractive ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onRowActivate();
+                      }
+                    } : undefined}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 transition ${
+                      ok
+                        ? `bg-emerald-50/60 border-emerald-200 text-emerald-900 ${
+                            isInteractiveCompleted ? 'cursor-pointer hover:bg-emerald-100/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600' : ''
+                          }`
+                        : `bg-amber-50/60 border-amber-200 text-amber-900 ${
+                            isInteractivePending ? 'cursor-pointer hover:bg-amber-100/80 hover:border-amber-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1565C0]' : ''
+                          }`
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {ok ? (
+                        <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900">{item.label}</div>
+                        <div className={`text-[11px] mt-0.5 ${ok ? 'text-emerald-700' : 'text-amber-700'}`}>
+                          {item.subtitle}
+                        </div>
                       </div>
                     </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isInteractivePending && item.pendingActionLabel && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1565C0]">
+                          <span>{item.pendingActionLabel}</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </span>
+                      )}
+                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0 ${
+                        ok ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-amber-100 text-amber-800 border border-amber-300'
+                      }`}>
+                        {ok ? 'COMPLETED' : 'PENDING'}
+                      </span>
+                    </div>
                   </div>
-                  <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0 ${
-                    ok ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-amber-100 text-amber-800 border border-amber-300'
-                  }`}>
-                    {ok ? 'COMPLETED' : 'PENDING'}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         </div>
       )}
@@ -1674,10 +1907,12 @@ export const PROPatientOverviewPage = () => {
       {/* Global Invoice / Receipt Modal */}
       <PROInvoiceModal
         billId={selectedInvoiceId}
+        paymentId={selectedReceiptPaymentId}
         isOpen={showInvoiceModal}
         onClose={() => {
           setShowInvoiceModal(false);
           setSelectedInvoiceId(null);
+          setSelectedReceiptPaymentId(null);
         }}
       />
 

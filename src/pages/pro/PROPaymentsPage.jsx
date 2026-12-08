@@ -18,8 +18,10 @@ import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { PaymentMethodSelector } from '../../components/common/PaymentMethodSelector';
 import { RefundModal } from './RefundModal';
 import { RefundSlipModal } from './RefundSlipModal';
+import { PROInvoiceModal } from './PROInvoiceModal';
 import { useToast } from '../../context/ToastContext';
 import { formatCurrency, roundMoney, safeSubtract } from '../../utils/moneyUtils';
+import { sanitizeProReturnTo } from '../../utils/navigationUtils';
 
 export const PROPaymentsPage = () => {
   const [searchParams] = useSearchParams();
@@ -29,6 +31,11 @@ export const PROPaymentsPage = () => {
 
   const urlBillId = searchParams.get('bill_id');
   const urlAmount = searchParams.get('amount');
+  const rawReturnTo = searchParams.get('returnTo');
+  const urlPatientId = searchParams.get('patient_id');
+  const safeReturnTo = rawReturnTo
+    ? sanitizeProReturnTo(rawReturnTo, urlPatientId ? `/pro/patients/${String(urlPatientId).trim()}` : null)
+    : null;
 
   const path = location.pathname;
   const initialTab = path.includes('/due-collection')
@@ -54,6 +61,9 @@ export const PROPaymentsPage = () => {
   const [activeRefundSlip, setActiveRefundSlip] = useState(null);
   const [viewRefundId, setViewRefundId] = useState(null);
   const [showSlipModal, setShowSlipModal] = useState(false);
+
+  // Payment Receipt Modal State
+  const [receiptTarget, setReceiptTarget] = useState(null);
 
   // Form State for Record Payment
   const [payForm, setPayForm] = useState({
@@ -116,6 +126,10 @@ export const PROPaymentsPage = () => {
         showToast('Payment recorded successfully! Doctor targets updated.', 'success');
         setShowPayModal(false);
         setPayForm({ bill_id: '', amount: '', payment_method: 'cash', remarks: '' });
+        if (safeReturnTo) {
+          navigate(safeReturnTo, { replace: true });
+          return;
+        }
         fetchData(activeTab);
       }
     } catch (err) {
@@ -369,7 +383,7 @@ export const PROPaymentsPage = () => {
                   <th className="py-3.5 px-4">Payment Method</th>
                   <th className="py-3.5 px-4">Amount Paid</th>
                   <th className="py-3.5 px-4">Status</th>
-                  {activeTab === 'history' && <th className="py-3.5 px-4 text-right">Actions</th>}
+                  <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -423,22 +437,35 @@ export const PROPaymentsPage = () => {
                           </span>
                         )}
                       </td>
-                      {activeTab === 'history' && (
-                        <td className="py-3.5 px-4 text-right">
-                          {isFullyRefunded ? (
-                            <span className="text-[11px] text-slate-400 italic">No balance to refund</span>
-                          ) : (
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {p.bill_id && (
                             <button
-                              onClick={() => setSelectedPaymentForRefund(p)}
-                              title={`Refund payment (Max: ${formatCurrency(remainingRefundable)}). Reverses doctor targets.`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-red-600 hover:text-white hover:bg-red-600 border border-red-200 hover:border-red-600 rounded-lg transition shadow-2xs cursor-pointer"
+                              type="button"
+                              onClick={() => setReceiptTarget({ billId: p.bill_id, paymentId: p.payment_id })}
+                              title="View, Print or Download Official Payment Receipt"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-[#1565C0] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition cursor-pointer"
                             >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Refund</span>
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Receipt</span>
                             </button>
                           )}
-                        </td>
-                      )}
+                          {activeTab === 'history' && (
+                            isFullyRefunded ? (
+                              <span className="text-[11px] text-slate-400 italic">No balance to refund</span>
+                            ) : (
+                              <button
+                                onClick={() => setSelectedPaymentForRefund(p)}
+                                title={`Refund payment (Max: ${formatCurrency(remainingRefundable)}). Reverses doctor targets.`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-red-600 hover:text-white hover:bg-red-600 border border-red-200 hover:border-red-600 rounded-lg transition shadow-2xs cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Refund</span>
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -459,7 +486,10 @@ export const PROPaymentsPage = () => {
                 <span>Record Bill Payment</span>
               </h2>
               <button
-                onClick={() => setShowPayModal(false)}
+                onClick={() => {
+                  setShowPayModal(false);
+                  if (safeReturnTo && urlBillId) navigate(safeReturnTo);
+                }}
                 className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer"
               >
                 ✕
@@ -526,7 +556,10 @@ export const PROPaymentsPage = () => {
             <div className="flex-shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50">
               <button
                 type="button"
-                onClick={() => setShowPayModal(false)}
+                onClick={() => {
+                  setShowPayModal(false);
+                  if (safeReturnTo && urlBillId) navigate(safeReturnTo);
+                }}
                 className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200 rounded-xl transition cursor-pointer"
               >
                 Cancel
@@ -567,6 +600,14 @@ export const PROPaymentsPage = () => {
           }}
         />
       )}
+
+      {/* Unified Payment Receipt Preview & Print Modal */}
+      <PROInvoiceModal
+        billId={receiptTarget?.billId}
+        paymentId={receiptTarget?.paymentId}
+        isOpen={Boolean(receiptTarget)}
+        onClose={() => setReceiptTarget(null)}
+      />
     </div>
   );
 };

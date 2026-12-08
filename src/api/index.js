@@ -55,6 +55,8 @@ export const billingApi = {
   setConsultationFee: (data) => axiosClient.post('/billing/consultation-fees', data),
   getBillingRules: () => axiosClient.get('/billing/rules'),
   getRevenueReport: (params) => axiosClient.get('/billing/revenue', { params }),
+  downloadReceiptPdf: (billId, params) =>
+    axiosClient.get(`/billing/receipts/${billId}/pdf`, { params, responseType: 'blob' }),
 };
 
 export const cashApi = {
@@ -327,6 +329,7 @@ export const proApi = {
 
   // 2. Patient Queue & Search
   getPatientQueue: (params) => axiosClient.get('/pro/queue', { params }),
+  getCompletedVisitRecord: (appointmentId) => axiosClient.get(`/pro/queue/${appointmentId}/record`),
   searchPatients: (params) => axiosClient.get('/pro/patients/search', { params }),
 
   // 3. Patient Overview (360°)

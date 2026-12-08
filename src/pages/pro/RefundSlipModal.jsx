@@ -4,6 +4,7 @@ import { X, Printer, RotateCcw, AlertCircle, CheckCircle, HeartHandshake } from 
 import { proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { formatCurrency } from '../../utils/moneyUtils';
+import { ClinicPrintHeader } from '../../components/common/ClinicPrintHeader';
 
 /**
  * RefundSlipModal
@@ -113,44 +114,16 @@ export const RefundSlipModal = ({
             <div className="bg-white text-slate-800 rounded-xl border border-slate-200 p-5 space-y-4 text-xs font-sans print:border-none print:p-0">
               
               {/* 1. Hospital Header */}
-              <div className="flex items-start justify-between border-b border-slate-200 pb-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-white p-1 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0">
-                      <img
-                        src="/assets/wecare_logo.png"
-                        alt="WeCare Homeopathy"
-                        className="w-full h-full object-contain"
-                        onError={(e) => {
-                          e.target.onerror = null;
-                          e.target.src = '/src/assets/wecare.logo.png';
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <h2 className="text-base font-extrabold text-slate-900 tracking-tight leading-tight">
-                        WeCare Homeopathy Clinics
-                      </h2>
-                      <p className="text-[11px] text-blue-700 font-semibold">
-                        {slip.branch_name || 'Karimnagar Main Branch (KNR001)'}
-                      </p>
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-slate-500 pt-0.5">
-                    {slip.branch_address || 'Plot #12, Near Medical Center, Collectorate Road, Karimnagar'} • Ph: {slip.branch_phone || '+91 98765 43210'}
-                  </p>
-                </div>
-
-                <div className="text-right">
-                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-red-700 border border-red-200">
-                    Refund Voucher & Credit Memo
-                  </span>
-                  <div className="font-mono font-bold text-red-700 text-xs mt-1">
-                    {slip.refund_number}
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-mono">{formattedDate}</div>
-                </div>
-              </div>
+              <ClinicPrintHeader
+                branchName={slip.branch_name}
+                branchAddress={slip.branch_address}
+                branchPhone={slip.branch_phone}
+                branchEmail={slip.branch_email}
+                rightBadge="Refund Voucher & Credit Memo"
+                rightTitle={slip.refund_number}
+                rightSubtitle={formattedDate}
+                badgeClassName="bg-red-50 text-red-700 border-red-200"
+              />
 
               {/* 2. Patient & Transaction Grid */}
               <div className="grid grid-cols-2 gap-3.5 p-3 bg-slate-50/80 rounded-xl border border-slate-100 text-xs">

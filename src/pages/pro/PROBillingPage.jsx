@@ -23,7 +23,8 @@ import {
   Search,
   X,
   ChevronDown,
-  User
+  User,
+  ArrowLeft
 } from 'lucide-react';
 import { proApi, settingsApi, couponsApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
@@ -32,6 +33,7 @@ import { PROInvoiceModal } from './PROInvoiceModal';
 import { PROPaymentModal } from '../../components/common/PROPaymentModal';
 import { ErrorBoundary } from '../../components/common/ErrorBoundary';
 import { formatCurrency, roundMoney, safeAdd, safeSubtract, safeMultiply, toPaise, fromPaise } from '../../utils/moneyUtils';
+import { sanitizeProReturnTo } from '../../utils/navigationUtils';
 
 const PROBillingPageContent = () => {
   const location = useLocation();
@@ -93,6 +95,21 @@ const PROBillingPageContent = () => {
   // Inline payment modal state (replaces navigation to /pro/payments)
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentModalBill, setPaymentModalBill] = useState(null);
+  const autoOpenedBillRef = useRef(null);
+
+  const rawReturnTo = searchParams.get('returnTo');
+  const qPatientIdParam = searchParams.get('patient_id');
+  const qBillIdParam = searchParams.get('bill_id');
+  const resolvedPatientFallbackId =
+    (qPatientIdParam && String(qPatientIdParam).trim()) ||
+    (patientLookup?.patient?.patient_id ? String(patientLookup.patient.patient_id) : null) ||
+    (paymentModalBill?.patient_id ? String(paymentModalBill.patient_id) : null);
+
+  // If returnTo query param is provided, validate strictly against "/pro/*";
+  // reject external/invalid values and fall back cleanly to /pro/patients/:id when known.
+  const hasReturnToParam = rawReturnTo !== null && rawReturnTo !== '';
+  const returnFallback = resolvedPatientFallbackId ? `/pro/patients/${resolvedPatientFallbackId}` : null;
+  const safeReturnTo = hasReturnToParam ? sanitizeProReturnTo(rawReturnTo, returnFallback) : null;
 
   // Fetch master charge types on mount
   useEffect(() => {
@@ -581,6 +598,24 @@ const PROBillingPageContent = () => {
     fetchBills(initialTab);
   }, [location.pathname]);
 
+  // Auto-open PROPaymentModal when navigated with ?bill_id=<id> on billing tabs
+  useEffect(() => {
+    if (!qBillIdParam || initialTab === 'new') return;
+    if (autoOpenedBillRef.current === qBillIdParam) return;
+    autoOpenedBillRef.current = qBillIdParam;
+
+    proApi.getBillDetails(qBillIdParam)
+      .then((res) => {
+        if (res?.success && res?.data) {
+          setPaymentModalBill(res.data);
+          setShowPaymentModal(true);
+        }
+      })
+      .catch((err) => {
+        showToast(err.response?.data?.message || err.message || 'Could not load invoice for payment', 'error');
+      });
+  }, [qBillIdParam, initialTab, showToast]);
+
   const handleTabChange = (tabKey) => {
     setActiveTab(tabKey);
     setServerError(null);
@@ -749,6 +784,10 @@ const PROBillingPageContent = () => {
         const bill = res.data;
         const couponMsg = bill?.coupon_code ? ` (Referral Coupon ${bill.coupon_code} redeemed!)` : '';
         showToast(`Invoice ${bill?.bill_number || ''} created successfully for ${formatCurrency(bill?.final_amount || bill?.total_amount || 0)}${couponMsg}!`, 'success');
+        if (safeReturnTo) {
+          navigate(safeReturnTo, { replace: true });
+          return;
+        }
         // Reset form & switch to pending bills
         setForm({
           patient_id: '',
@@ -791,6 +830,16 @@ const PROBillingPageContent = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {safeReturnTo && (
+            <button
+              type="button"
+              onClick={() => navigate(safeReturnTo)}
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Patient</span>
+            </button>
+          )}
           {activeTab !== 'new' && (
             <button
               onClick={() => fetchBills(activeTab)}
@@ -1628,7 +1677,17 @@ const PROBillingPageContent = () => {
             </p>
           </div>
 
-          <div className="flex justify-end pt-4 border-t border-slate-100">
+          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
+            {safeReturnTo && (
+              <button
+                type="button"
+                onClick={() => navigate(safeReturnTo)}
+                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Cancel &amp; Return</span>
+              </button>
+            )}
             <button
               type="submit"
               disabled={submitting || isDiscountOverSubtotal || patientLookup.loading || (patientLookup.error && !!form.patient_id) || isPackageAlreadyBilled}
@@ -1968,13 +2027,29 @@ const PROBillingPageContent = () => {
         billId={paymentModalBill?.bill_id}
         bill={paymentModalBill}
         onPaymentRecorded={() => {
+          const targetPatientId = paymentModalBill?.patient_id;
+          const postPayReturn = hasReturnToParam
+            ? sanitizeProReturnTo(rawReturnTo, targetPatientId ? `/pro/patients/${targetPatientId}` : null)
+            : null;
           setShowPaymentModal(false);
           setPaymentModalBill(null);
+          showToast('Payment recorded successfully!', 'success');
+          if (postPayReturn) {
+            navigate(postPayReturn, { replace: true });
+            return;
+          }
           fetchBills(activeTab);
         }}
         onClose={() => {
+          const targetPatientId = paymentModalBill?.patient_id;
+          const cancelReturn = (qBillIdParam && hasReturnToParam)
+            ? sanitizeProReturnTo(rawReturnTo, targetPatientId ? `/pro/patients/${targetPatientId}` : null)
+            : null;
           setShowPaymentModal(false);
           setPaymentModalBill(null);
+          if (cancelReturn) {
+            navigate(cancelReturn);
+          }
         }}
       />
     </div>

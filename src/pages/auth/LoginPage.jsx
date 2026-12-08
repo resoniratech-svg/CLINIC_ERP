@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { CLINIC_INFO } from '../../config/clinicInfo';
 import { ForgotPasswordModal } from './ForgotPasswordModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import {
@@ -308,9 +309,36 @@ export const LoginPage = () => {
         </div>
 
         {/* Footer Info */}
-        <div className="relative z-10 pt-4 flex items-center justify-between text-xs text-slate-300/70">
-          <span>&copy; {new Date().getFullYear()} WeCare Homeopathy ERP. All rights reserved.</span>
-          <span className="text-[11px] text-slate-400">v2.4</span>
+        <div className="relative z-10 pt-4 space-y-2 border-t border-white/10">
+          <div className="text-[11px] text-slate-300/85 leading-relaxed">
+            <div className="font-semibold text-white/95">
+              {CLINIC_INFO.receiptClinicTitle} — {CLINIC_INFO.defaultBranchCity}
+            </div>
+            <div>{CLINIC_INFO.fullAddress}</div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+              <span>
+                Ph:{' '}
+                {CLINIC_INFO.phones.map((ph, idx) => (
+                  <React.Fragment key={ph.href}>
+                    {idx > 0 && ' / '}
+                    <a href={ph.href} className="text-blue-200 hover:text-white underline-offset-2 hover:underline">
+                      {ph.label}
+                    </a>
+                  </React.Fragment>
+                ))}
+              </span>
+              <span>
+                Email:{' '}
+                <a href={CLINIC_INFO.emailHref} className="text-blue-200 hover:text-white underline-offset-2 hover:underline">
+                  {CLINIC_INFO.email}
+                </a>
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-xs text-slate-300/70">
+            <span>&copy; {new Date().getFullYear()} WeCare Homeopathy ERP. All rights reserved.</span>
+            <span className="text-[11px] text-slate-400">v2.4</span>
+          </div>
         </div>
       </div>
 

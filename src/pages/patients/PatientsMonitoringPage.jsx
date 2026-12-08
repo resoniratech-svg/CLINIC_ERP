@@ -5,9 +5,10 @@ import { Badge } from '../../components/common/Badge';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Modal } from '../../components/common/Modal';
+import { PatientInvoiceReceiptModal } from '../receptionist/PatientInvoiceReceiptModal';
 import { useToast } from '../../context/ToastContext';
 import { toLocalDateString, getTodayDateString, formatDisplayDate } from '../../utils/dateUtils';
-import { Users, Search, Eye, Calendar, RotateCcw, Stethoscope, Clock, Phone, AlertCircle, CheckCircle2, DollarSign, Filter } from 'lucide-react';
+import { Users, Search, Eye, Calendar, RotateCcw, Stethoscope, Clock, Phone, AlertCircle, CheckCircle2, DollarSign, Filter, Receipt } from 'lucide-react';
 
 export const PatientsMonitoringPage = () => {
   const [searchParams] = useSearchParams();
@@ -42,6 +43,8 @@ export const PatientsMonitoringPage = () => {
 
 
   // Patient overview modal
+  const [selectedPatientOverview, setSelectedPatientOverview] = useState(null);
+  const [receiptPatientId, setReceiptPatientId] = useState(null);
   const [selectedPatientId, setSelectedPatientId] = useState(null);
   const [overview, setOverview] = useState(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
@@ -301,9 +304,19 @@ export const PatientsMonitoringPage = () => {
                   {overview.patient?.age ? `${overview.patient?.age} Yrs` : ''} {overview.patient?.gender ? `• ${overview.patient?.gender}` : ''} {overview.patient?.address ? `• ${overview.patient?.address}` : ''}
                 </div>
               </div>
-              <Badge variant={overview.registration_status || 'active'}>
-                {overview.registration_status?.toUpperCase() || 'ACTIVE'}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReceiptPatientId(overview.patient?.patient_id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-[11px] font-bold transition cursor-pointer"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>View / Print Receipt</span>
+                </button>
+                <Badge variant={overview.registration_status || 'active'}>
+                  {overview.registration_status?.toUpperCase() || 'ACTIVE'}
+                </Badge>
+              </div>
             </div>
 
             {/* Metrics Ribbon */}
@@ -371,6 +384,13 @@ export const PatientsMonitoringPage = () => {
           </div>
         )}
       </Modal>
+
+      {/* Super Admin View / Print / Download Patient Payment Receipt Modal */}
+      <PatientInvoiceReceiptModal
+        isOpen={Boolean(receiptPatientId)}
+        onClose={() => setReceiptPatientId(null)}
+        patientId={receiptPatientId}
+      />
     </div>
   );
 };
