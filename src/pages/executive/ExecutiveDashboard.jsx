@@ -285,7 +285,7 @@ export const ExecutiveDashboard = () => {
           <div className="flex gap-2">
             <input
               type="tel"
-              placeholder="e.g. 9876543210"
+              placeholder="e.g. 7036670881"
               value={quickMobile}
               onChange={(e) => setQuickMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
               className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"

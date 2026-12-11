@@ -296,7 +296,7 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
               <MobileInput
                 required
                 name="mobile_number"
-                placeholder="9876543210"
+                placeholder="7036670881"
                 value={formData.mobile_number}
                 onChange={(e) => {
                   setFormData({ ...formData, mobile_number: e.target.value });

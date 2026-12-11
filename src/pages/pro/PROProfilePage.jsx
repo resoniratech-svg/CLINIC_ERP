@@ -355,7 +355,7 @@ export const PROProfilePage = () => {
                     const text = e.clipboardData?.getData('text') || '';
                     setContactForm({ ...contactForm, mobile_number: text.replace(/\D/g, '').slice(0, 10) });
                   }}
-                  placeholder="e.g. 9876543210"
+                  placeholder="e.g. 7036670881"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-[#1565C0] outline-none font-mono"
                 />
               </div>

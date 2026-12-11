@@ -330,7 +330,7 @@ export const EnquiriesPage = () => {
                   const text = e.clipboardData?.getData('text') || '';
                   setFormData({ ...formData, mobile: text.replace(/[^0-9]/g, '').slice(0, 10) });
                 }}
-                placeholder="e.g. 9876543210"
+                placeholder="e.g. 7036670881"
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none font-mono font-bold"
               />
             </div>

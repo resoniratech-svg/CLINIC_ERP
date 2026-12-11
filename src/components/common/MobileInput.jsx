@@ -12,7 +12,7 @@ export const MobileInput = ({
   onBlur,
   name = 'mobile_number',
   id,
-  placeholder = '9876543210',
+  placeholder = '7036670881',
   required = false,
   disabled = false,
   className = '',

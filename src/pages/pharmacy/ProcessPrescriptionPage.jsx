@@ -7,7 +7,7 @@ import axiosClient from '../../api/axiosClient';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Modal } from '../../components/common/Modal';
-import { ClinicPrintHeader } from '../../components/common/ClinicPrintHeader';
+import { DispenseSheetModal } from '../../components/pharmacy/DispenseSheetModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatCurrency } from '../../utils/moneyUtils';
@@ -106,8 +106,9 @@ export const ProcessPrescriptionPage = () => {
   const [openMenu, setOpenMenu] = useState(null); // { itemId, top, left }
   const menuRef = useRef(null);
 
-  // Success print modal state
+  // Success & Reusable Dispense Sheet modal states
   const [dispenseSuccess, setDispenseSuccess] = useState(null);
+  const [sheetModal, setSheetModal] = useState({ isOpen: false, mode: 'reopen', round: null });
 
   const readSessionDraft = useCallback(() => {
     if (!draftStorageKey) return null;
@@ -701,6 +702,7 @@ export const ProcessPrescriptionPage = () => {
         setPartialConfirmOpen(false);
         showToast(res.message || 'Prescription dispensing completed successfully. Stock deducted.', 'success');
         setDispenseSuccess(res.data);
+        await fetchPrescriptionDetails();
       } else {
         showToast(res.message || 'Failed to complete dispensing', 'error');
       }
@@ -809,21 +811,15 @@ export const ProcessPrescriptionPage = () => {
         </div>
 
         {/* Quick Actions */}
-        <div className="flex items-center gap-2.5">
-          {prescriptionData.pharmacy_status === 'partially_dispensed' && (
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {['dispensed', 'partially_dispensed'].includes(prescriptionData.pharmacy_status) && (
             <button
               type="button"
-              onClick={() =>
-                setDispenseSuccess({
-                  prescription_id: prescriptionData.prescription_id,
-                  pharmacy_status: prescriptionData.pharmacy_status,
-                  dispensed_items_count: items.filter((i) => i.dispense_status === 'dispensed' || i.dispense_status === 'partially_dispensed').length
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition cursor-pointer"
+              onClick={() => setSheetModal({ isOpen: true, mode: 'reopen', round: null })}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#1565C0] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-xl transition cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5 text-slate-600" />
-              <span>Print Slip</span>
+              <Printer className="w-3.5 h-3.5" />
+              <span>View / Print Dispense Sheet</span>
             </button>
           )}
           <button
@@ -1952,13 +1948,19 @@ export const ProcessPrescriptionPage = () => {
 
             <div className="flex items-center justify-center gap-3 pt-2">
               <button
-                onClick={() => window.print()}
+                type="button"
+                onClick={() => {
+                  const roundNo = dispenseSuccess?.dispense_slip?.round_number || null;
+                  setDispenseSuccess(null);
+                  setSheetModal({ isOpen: true, mode: 'original', round: roundNo });
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
-                <span>Print Dispensing Slip</span>
+                <span>View / Print Dispensing Slip</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setDispenseSuccess(null);
                   navigate('/pharmacy/queue');
@@ -1972,71 +1974,14 @@ export const ProcessPrescriptionPage = () => {
         </Modal>
       )}
 
-      {/* Printable Pharmacy Dispensing Slip */}
-      {dispenseSuccess &&
-        prescriptionData &&
-        createPortal(
-          <div id="print-root-dispensing" style={{ display: 'none' }}>
-            <div className="bg-white text-black p-6 space-y-4 text-xs font-sans">
-              <ClinicPrintHeader
-                branchName={prescriptionData.branch_name || user?.branch_name}
-                branchAddress={prescriptionData.branch_address}
-                branchPhone={prescriptionData.branch_phone}
-                branchEmail={prescriptionData.branch_email}
-                rightBadge="Pharmacy Dispensing Slip"
-                rightTitle={`RX #${dispenseSuccess.prescription_id}`}
-                rightSubtitle={new Date().toLocaleDateString('en-IN')}
-              />
-
-              <div className="grid grid-cols-2 gap-3 p-3 border border-slate-300 rounded text-xs">
-                <div>
-                  <div><strong>Patient:</strong> {safeDisplay(prescriptionData.patient_name)}</div>
-                  <div><strong>Reg No:</strong> {prescriptionData.registration_id || `REG-${prescriptionData.patient_id || ''}`}</div>
-                  <div><strong>Mobile:</strong> {safeDisplay(prescriptionData.mobile_number)}</div>
-                </div>
-                <div className="text-right">
-                  <div><strong>Status:</strong> {String(dispenseSuccess.pharmacy_status || 'dispensed').replace(/_/g, ' ').toUpperCase()}</div>
-                  <div><strong>Doctor:</strong> {prescriptionData.doctor_name ? `Dr. ${prescriptionData.doctor_name}` : '-'}</div>
-                  <div><strong>Dispensed By:</strong> {user?.full_name || user?.username || 'Pharmacist'}</div>
-                </div>
-              </div>
-
-              <table className="w-full text-left border-collapse border border-slate-300 text-xs">
-                <thead>
-                  <tr className="border-b border-slate-300 bg-slate-50 font-bold">
-                    <th className="py-2 px-2.5 border-r border-slate-300">#</th>
-                    <th className="py-2 px-2.5 border-r border-slate-300">Medicine</th>
-                    <th className="py-2 px-2.5 border-r border-slate-300">Potency / Dosage</th>
-                    <th className="py-2 px-2.5 text-right">Qty Dispensed</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((it, idx) => (
-                    <tr key={it.id || idx} className="border-b border-slate-200">
-                      <td className="py-1.5 px-2.5 border-r border-slate-200">{idx + 1}</td>
-                      <td className="py-1.5 px-2.5 border-r border-slate-200 font-semibold">{safeDisplay(it.medicine_name)}</td>
-                      <td className="py-1.5 px-2.5 border-r border-slate-200">
-                        {[it.potency, it.dosage, it.frequency].filter(Boolean).join(' • ') || '-'}
-                      </td>
-                      <td className="py-1.5 px-2.5 text-right font-mono font-bold">
-                        {dispenseQtys[it.id] ?? it.dispensed_quantity ?? it.quantity ?? 0}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      <style>{`
-        @media print {
-          @page { size: A4 portrait; margin: 12mm; }
-          #root { display: none !important; }
-          #print-root-dispensing { display: block !important; width: 100% !important; background: #ffffff !important; }
-        }
-      `}</style>
+      {/* Reusable Saved Dispense Sheet Viewer & Reprint Modal */}
+      <DispenseSheetModal
+        isOpen={sheetModal.isOpen}
+        prescriptionId={id}
+        initialMode={sheetModal.mode}
+        initialRound={sheetModal.round}
+        onClose={() => setSheetModal({ isOpen: false, mode: 'reopen', round: null })}
+      />
     </div>
   );
 };

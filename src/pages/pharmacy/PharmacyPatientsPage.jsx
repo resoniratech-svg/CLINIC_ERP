@@ -19,8 +19,10 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  X
+  X,
+  Printer
 } from 'lucide-react';
+import { DispenseSheetModal } from '../../components/pharmacy/DispenseSheetModal';
 
 export const PharmacyPatientsPage = () => {
   const [patients, setPatients] = useState([]);
@@ -34,6 +36,7 @@ export const PharmacyPatientsPage = () => {
   const [patientHistory, setPatientHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(null);
+  const [dispenseSheetRxId, setDispenseSheetRxId] = useState(null);
 
   const { showToast } = useToast();
 
@@ -521,7 +524,17 @@ export const PharmacyPatientsPage = () => {
                         )}
 
                         {/* Prescription Action */}
-                        <div className="flex justify-end pt-1">
+                        <div className="flex items-center justify-end gap-3 pt-1">
+                          {['dispensed', 'partially_dispensed'].includes(rx.status || rx.pharmacy_status) && (
+                            <button
+                              type="button"
+                              onClick={() => setDispenseSheetRxId(rxId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-200 rounded-lg text-xs font-bold transition cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>View / Print Dispense Sheet</span>
+                            </button>
+                          )}
                           <Link
                             to={`/pharmacy/prescriptions/${rxId}/process`}
                             className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline"
@@ -557,6 +570,13 @@ export const PharmacyPatientsPage = () => {
           </div>
         )}
       </Modal>
+
+      <DispenseSheetModal
+        isOpen={Boolean(dispenseSheetRxId)}
+        prescriptionId={dispenseSheetRxId}
+        initialMode="reopen"
+        onClose={() => setDispenseSheetRxId(null)}
+      />
     </div>
   );
 };

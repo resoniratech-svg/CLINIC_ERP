@@ -81,8 +81,12 @@ const PROBillingPageContent = () => {
   const [availablePackages, setAvailablePackages] = useState([]);
   const [loadingPackages, setLoadingPackages] = useState(false);
   const [prescribedTreatments, setPrescribedTreatments] = useState([]);
+  const [currentVisitInfo, setCurrentVisitInfo] = useState(null);
+  const [previousVisits, setPreviousVisits] = useState([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [consultingDoctor, setConsultingDoctor] = useState(null);
   const [chargeTypesList, setChargeTypesList] = useState([]);
+  const hasExplicitPreloadRef = useRef(false);
 
   // Referral Reward Coupons state
   const [patientCoupons, setPatientCoupons] = useState([]);
@@ -154,11 +158,14 @@ const PROBillingPageContent = () => {
     setSelectedCoupon(null);
   }, []);
 
-  const verifyPatient = useCallback(async (idToVerify, explicitDoctorId = null, targetPackageId = null) => {
+  const verifyPatient = useCallback(async (idToVerify, explicitDoctorId = null, targetPackageId = null, explicitAppointmentId = null, isExplicitPreload = false) => {
     if (!idToVerify || String(idToVerify).trim() === '') {
       setPatientLookup({ loading: false, patient: null, error: null });
       setAvailablePackages([]);
       setPrescribedTreatments([]);
+      setCurrentVisitInfo(null);
+      setPreviousVisits([]);
+      setHistoryExpanded(false);
       setConsultingDoctor(null);
       setPatientCoupons([]);
       setSelectedCoupon(null);
@@ -181,6 +188,8 @@ const PROBillingPageContent = () => {
           setPatientLookup({ loading: false, patient: null, error: `Patient "${idToVerify}" not found` });
           setAvailablePackages([]);
           setPrescribedTreatments([]);
+          setCurrentVisitInfo(null);
+          setPreviousVisits([]);
           setConsultingDoctor(null);
           setPatientCoupons([]);
           setSelectedCoupon(null);
@@ -191,6 +200,8 @@ const PROBillingPageContent = () => {
         setPatientLookup({ loading: false, patient: null, error: `Patient "${idToVerify}" search failed` });
         setAvailablePackages([]);
         setPrescribedTreatments([]);
+        setCurrentVisitInfo(null);
+        setPreviousVisits([]);
         setConsultingDoctor(null);
         setPatientCoupons([]);
         setSelectedCoupon(null);
@@ -200,7 +211,8 @@ const PROBillingPageContent = () => {
     }
 
     try {
-      const res = await proApi.getPatientOverview(pId);
+      const ovParams = explicitAppointmentId ? { appointment_id: explicitAppointmentId } : undefined;
+      const res = await proApi.getPatientOverview(pId, ovParams);
       if (res?.success && res.data?.patient) {
         setPatientLookup({
           loading: false,
@@ -209,39 +221,92 @@ const PROBillingPageContent = () => {
         });
         setPatientSearchTerm(`${res.data.patient.full_name || res.data.patient.patient_name} • ID: ${res.data.patient.patient_id}`);
 
-        // Track doctor's prescribed treatment plans
-        const tps = res.data.treatment_plans || [];
-        setPrescribedTreatments(tps);
+        const cv = res.data.current_visit || null;
+        setCurrentVisitInfo(cv);
+        setPreviousVisits(Array.isArray(res.data.previous_visits) ? res.data.previous_visits : []);
+        setHistoryExpanded(false);
+
+        // Track STRICTLY current visit's doctor-prescribed treatment plans (never old visits)
+        const cvTps = cv ? (cv.treatment_plans || []) : (res.data.treatment_plans || []);
+        setPrescribedTreatments(cvTps);
+
+        // When invoked directly via New Bill / Patient Search (no explicit URL items), auto-preload ONLY current visit unbilled items
+        if (!isExplicitPreload && !hasExplicitPreloadRef.current && !targetPackageId) {
+          const unbilledCvTps = cvTps.filter(tp => tp.billing_status !== 'billed' && !tp.is_billed);
+          const unbilledCvRx = (cv?.prescription?.items || []).filter(it => !it.is_billed);
+          const autoItems = [
+            ...unbilledCvRx.map(rxIt => ({
+              item_name: rxIt.medicine_name || 'Prescription Medicine',
+              description: rxIt.dosage ? `${rxIt.medicine_name} — ${rxIt.dosage}` : rxIt.medicine_name,
+              charge_type: 'medicine',
+              quantity: rxIt.quantity || 1,
+              unit_price: 0,
+              rx_item_id: rxIt.id
+            })),
+            ...unbilledCvTps.map(tp => ({
+              item_name: tp.treatment_name || 'Prescribed Treatment',
+              description: tp.treatment_name || 'Prescribed Treatment',
+              charge_type: tp.treatment_type || 'Treatment',
+              quantity: 1,
+              unit_price: 0,
+              treatment_plan_id: tp.treatment_id
+            }))
+          ];
+          if (autoItems.length > 0) {
+            setForm(prev => ({
+              ...prev,
+              bill_type: 'treatment',
+              package_id: '',
+              items: autoItems
+            }));
+            setSelectedPlanIds(unbilledCvTps.map(tp => tp.treatment_id));
+          } else {
+            setForm(prev => ({
+              ...prev,
+              package_id: '',
+              bill_type: 'treatment',
+              items: [{ item_name: 'Treatment Session', charge_type: 'Treatment', quantity: 1, unit_price: 0 }]
+            }));
+            setSelectedPlanIds([]);
+          }
+        }
 
         // Pre-fill doctor attribution from consultation
-        if (res.data.consultation?.doctor_id) {
+        const docId = cv?.doctor_id || res.data.consultation?.doctor_id;
+        const docName = cv?.doctor_name || res.data.consultation?.doctor_name;
+        if (docId) {
           setConsultingDoctor({
-            doctor_id: res.data.consultation.doctor_id,
-            doctor_name: res.data.consultation.doctor_name
+            doctor_id: docId,
+            doctor_name: docName
           });
           if (!explicitDoctorId) {
             setForm(prev => ({
               ...prev,
-              doctor_id: String(res.data.consultation.doctor_id)
+              doctor_id: String(docId)
             }));
           }
         }
 
-        // Also fetch active/pending packages for this patient (non-blocking)
+        // Also fetch packages for this patient with billed/due metadata
+        const pkgsFromOverview = Array.isArray(res.data.crm?.packages) ? res.data.crm.packages : null;
         try {
           const pkgRes = await proApi.getPackages({ patient_id: pId });
           if (pkgRes?.success) {
-            const pkgs = pkgRes.data || [];
-            setAvailablePackages(pkgs);
+            const rawPkgs = pkgRes.data || [];
+            const mergedPkgs = rawPkgs.map(pk => {
+              const ovPk = pkgsFromOverview?.find(o => Number(o.package_id) === Number(pk.package_id));
+              return ovPk ? { ...pk, ...ovPk } : pk;
+            });
+            setAvailablePackages(mergedPkgs);
             if (targetPackageId) {
-              const matched = pkgs.find(p => String(p.package_id) === String(targetPackageId));
+              const matched = mergedPkgs.find(p => String(p.package_id) === String(targetPackageId));
               if (matched) {
                 applyPackage(matched);
               }
             }
           }
         } catch {
-          setAvailablePackages([]);
+          setAvailablePackages(pkgsFromOverview || []);
         }
 
         // Also fetch referral reward coupons for this patient (fault-tolerant & non-blocking)
@@ -349,6 +414,7 @@ const PROBillingPageContent = () => {
   useEffect(() => {
     try {
       const qPatientId = searchParams.get('patient_id');
+      const qAppointmentId = searchParams.get('appointment_id');
       const qDoctorId = searchParams.get('doctor_id');
       const qPackageId = searchParams.get('package_id');
       let qTreatmentName = searchParams.get('treatment_name');
@@ -432,6 +498,9 @@ const PROBillingPageContent = () => {
           }];
         }
 
+        if (parsedRxItems.length > 0 || parsedTpItems.length > 0 || qTreatmentName || qPackageId) {
+          hasExplicitPreloadRef.current = true;
+        }
         setForm(prev => ({
           ...prev,
           patient_id: cleanPatientId,
@@ -441,7 +510,13 @@ const PROBillingPageContent = () => {
           items: billingItems.length > 0 ? billingItems : prev.items
         }));
         setPatientSearchTerm(`Patient #${cleanPatientId}`);
-        verifyPatient(cleanPatientId, qDoctorId ? String(qDoctorId).trim() : null, qPackageId ? String(qPackageId).trim() : null);
+        verifyPatient(
+          cleanPatientId,
+          qDoctorId ? String(qDoctorId).trim() : null,
+          qPackageId ? String(qPackageId).trim() : null,
+          qAppointmentId ? String(qAppointmentId).trim() : null,
+          billingItems.length > 0 || Boolean(qPackageId)
+        );
 
         // Pre-select treatment plan IDs so the sidebar shows them checked
         if (parsedTpItems.length > 0) {
@@ -665,9 +740,78 @@ const PROBillingPageContent = () => {
     : null;
   const isPackageAlreadyBilled = Boolean(
     selectedPackageObj &&
-    selectedPackageObj.billing_status &&
-    selectedPackageObj.billing_status !== 'unbilled'
+    (selectedPackageObj.already_billed ||
+      selectedPackageObj.invoice_id ||
+      (selectedPackageObj.billing_status && selectedPackageObj.billing_status !== 'unbilled') ||
+      ['paid', 'partially_paid', 'invoiced'].includes(String(selectedPackageObj.payment_status || '').toLowerCase()))
   );
+
+  // Add an explicitly chosen unbilled item from Previous Visits History
+  const handleAddHistoryItemToBill = (kind, itemObj) => {
+    if (!itemObj) return;
+    if (kind === 'treatment_plan') {
+      if (itemObj.billing_status === 'billed' || itemObj.is_billed) {
+        showToast('This treatment plan has already been billed', 'warning');
+        return;
+      }
+      if (form.items.some(it => Number(it.treatment_plan_id) === Number(itemObj.treatment_id))) {
+        showToast(`"${itemObj.treatment_name}" is already in this bill`, 'info');
+        return;
+      }
+      setSelectedPlanIds(prev => (prev.includes(itemObj.treatment_id) ? prev : [...prev, itemObj.treatment_id]));
+      setForm(prev => {
+        const isDefaultPlaceholder = (it) =>
+          it.item_name === 'Treatment Session' && !it.treatment_plan_id && !it.rx_item_id && (it.unit_price === 2000 || it.unit_price === 0);
+        const baseItems = prev.items.filter(it => !isDefaultPlaceholder(it));
+        return {
+          ...prev,
+          bill_type: 'treatment',
+          items: [
+            ...baseItems,
+            {
+              item_name: itemObj.treatment_name || 'Prescribed Treatment',
+              description: itemObj.treatment_name || 'Prescribed Treatment',
+              charge_type: itemObj.treatment_type || 'Treatment',
+              quantity: 1,
+              unit_price: 0,
+              treatment_plan_id: itemObj.treatment_id
+            }
+          ]
+        };
+      });
+      showToast(`Added "${itemObj.treatment_name}" from previous visit to bill`, 'success');
+    } else if (kind === 'rx_item') {
+      if (itemObj.is_billed) {
+        showToast('This prescription medicine has already been billed', 'warning');
+        return;
+      }
+      if (form.items.some(it => Number(it.rx_item_id) === Number(itemObj.id))) {
+        showToast(`"${itemObj.medicine_name}" is already in this bill`, 'info');
+        return;
+      }
+      setForm(prev => {
+        const isDefaultPlaceholder = (it) =>
+          it.item_name === 'Treatment Session' && !it.treatment_plan_id && !it.rx_item_id && (it.unit_price === 2000 || it.unit_price === 0);
+        const baseItems = prev.items.filter(it => !isDefaultPlaceholder(it));
+        return {
+          ...prev,
+          bill_type: 'treatment',
+          items: [
+            ...baseItems,
+            {
+              item_name: itemObj.medicine_name || 'Prescription Medicine',
+              description: itemObj.dosage ? `${itemObj.medicine_name} — ${itemObj.dosage}` : itemObj.medicine_name,
+              charge_type: 'medicine',
+              quantity: itemObj.quantity || 1,
+              unit_price: 0,
+              rx_item_id: itemObj.id
+            }
+          ]
+        };
+      });
+      showToast(`Added "${itemObj.medicine_name}" from previous visit to bill`, 'success');
+    }
+  };
 
   // Recalculate discount whenever selected coupon or subtotal changes
   useEffect(() => {
@@ -757,10 +901,39 @@ const PROBillingPageContent = () => {
       return;
     }
 
+    // Duplicate-billing client-side guard for treatment plans and Rx items
+    const knownBilledPlanIds = new Set([
+      ...prescribedTreatments.filter(tp => tp.billing_status === 'billed' || tp.is_billed).map(tp => Number(tp.treatment_id)),
+      ...previousVisits.flatMap(v => (v.treatment_plans || []).filter(tp => tp.billing_status === 'billed' || tp.is_billed).map(tp => Number(tp.treatment_id)))
+    ]);
+    const knownBilledRxIds = new Set([
+      ...((currentVisitInfo?.prescription?.items || []).filter(rx => rx.is_billed).map(rx => Number(rx.id))),
+      ...previousVisits.flatMap(v => (v.prescription?.items || []).filter(rx => rx.is_billed).map(rx => Number(rx.id)))
+    ]);
+    for (const item of form.items) {
+      if (item.treatment_plan_id && knownBilledPlanIds.has(Number(item.treatment_plan_id))) {
+        const msg = `"${item.item_name}" has already been billed on an existing invoice.`;
+        setServerError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      if (item.rx_item_id && knownBilledRxIds.has(Number(item.rx_item_id))) {
+        const msg = `"${item.item_name}" has already been billed on an existing invoice.`;
+        setServerError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
+      const resolvedPlanIds = Array.from(new Set([
+        ...selectedPlanIds,
+        ...form.items.map(it => it.treatment_plan_id).filter(Boolean)
+      ]));
       const payload = {
         patient_id: pId,
+        appointment_id: currentVisitInfo?.appointment_id || (searchParams.get('appointment_id') ? parseInt(searchParams.get('appointment_id'), 10) : undefined),
         doctor_id: form.doctor_id ? parseInt(form.doctor_id) : 1,
         bill_type: form.bill_type,
         items: form.items.map(it => ({
@@ -769,9 +942,10 @@ const PROBillingPageContent = () => {
           charge_type: it.charge_type || 'Treatment',
           quantity: parseInt(it.quantity || 1),
           unit_price: parseFloat(it.unit_price || 0),
-          ...(it.treatment_plan_id ? { treatment_plan_id: it.treatment_plan_id } : {})
+          ...(it.treatment_plan_id ? { treatment_plan_id: it.treatment_plan_id } : {}),
+          ...(it.rx_item_id ? { rx_item_id: it.rx_item_id } : {})
         })),
-        ...(selectedPlanIds.length > 0 ? { treatment_plan_ids: selectedPlanIds } : {}),
+        ...(resolvedPlanIds.length > 0 ? { treatment_plan_ids: resolvedPlanIds } : {}),
         discount_amount: discount,
         package_id: form.package_id ? parseInt(form.package_id) : null,
         coupon_code: selectedCoupon ? selectedCoupon.coupon_code : undefined,
@@ -1217,22 +1391,43 @@ const PROBillingPageContent = () => {
                   <div className="flex items-center gap-2 text-xs text-red-800 font-bold">
                     <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
                     <span>
-                      DUPLICATE INVOICE PREVENTED: This package is already invoiced under Invoice #{selectedPackageObj.invoice_number || selectedPackageObj.invoice_id} (Status: {selectedPackageObj.billing_status}).
+                      Already billed: Package #{selectedPackageObj.package_id} is invoiced under #{selectedPackageObj.invoice_number || selectedPackageObj.invoice_id} (Status: {selectedPackageObj.billing_status} • Paid: {formatCurrency(selectedPackageObj.paid_amount || 0)} | Due: {formatCurrency(selectedPackageObj.due_amount || 0)}).
                     </span>
                   </div>
-                  {selectedPackageObj.invoice_id && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedInvoiceId(selectedPackageObj.invoice_id);
-                        setShowInvoiceModal(true);
-                      }}
-                      className="px-3 py-1.5 bg-[#1565C0] hover:bg-blue-800 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs transition"
-                    >
-                      <Receipt className="w-3.5 h-3.5" />
-                      <span>View Invoice #{selectedPackageObj.invoice_number}</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {Number(selectedPackageObj.due_amount || 0) > 0.01 && selectedPackageObj.invoice_id && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const bRes = await proApi.getBillDetails(selectedPackageObj.invoice_id);
+                            if (bRes?.success && bRes.data) {
+                              setPaymentModalBill(bRes.data);
+                              setShowPaymentModal(true);
+                            }
+                          } catch {
+                            showToast('Failed to open invoice payment modal', 'error');
+                          }
+                        }}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer shadow-xs transition"
+                      >
+                        Collect Remaining Due
+                      </button>
+                    )}
+                    {selectedPackageObj.invoice_id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedInvoiceId(selectedPackageObj.invoice_id);
+                          setShowInvoiceModal(true);
+                        }}
+                        className="px-3 py-1.5 bg-[#1565C0] hover:bg-blue-800 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer shadow-xs transition"
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>View Invoice #{selectedPackageObj.invoice_number}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1266,13 +1461,16 @@ const PROBillingPageContent = () => {
             </div>
           )}
 
-          {/* Doctor Prescribed Treatments — Multi-Select Checkbox UI */}
+          {/* Doctor Prescribed Treatments — Current Visit Only */}
           {prescribedTreatments.length > 0 && (
             <div className="p-4 bg-blue-50/80 border border-blue-200 rounded-2xl space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <span className="text-xs font-black text-[#1565C0] flex items-center gap-1.5">
                   <Stethoscope className="w-4 h-4 text-[#1565C0]" />
-                  <span>Doctor Prescribed Treatments — Select to Consolidate ({prescribedTreatments.length})</span>
+                  <span>
+                    Current Visit Prescribed Treatments ({prescribedTreatments.length})
+                    {currentVisitInfo?.appointment_date ? ` · ${currentVisitInfo.appointment_date}` : ''}
+                  </span>
                 </span>
                 <div className="flex items-center gap-3">
                   {consultingDoctor?.doctor_name && (
@@ -1293,18 +1491,18 @@ const PROBillingPageContent = () => {
                 </div>
               </div>
               <p className="text-xs text-slate-600">
-                Check the plans to include in ONE consolidated bill. Set price per line item below.
+                Showing current visit items only. Check the plans to include in ONE consolidated bill.
               </p>
               <div className="space-y-2">
                 {prescribedTreatments.map(tp => {
-                  const isAlreadyBilled = tp.billing_status === 'billed';
+                  const isAlreadyBilled = tp.billing_status === 'billed' || tp.is_billed;
                   const isChecked = selectedPlanIds.includes(tp.treatment_id);
                   return (
                     <label
                       key={tp.treatment_id}
                       className={`flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition select-none ${
                         isAlreadyBilled
-                          ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed'
+                          ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
                           : isChecked
                           ? 'bg-emerald-50 border-emerald-400 shadow-xs'
                           : 'bg-white border-blue-200 hover:border-blue-400 hover:bg-blue-50'
@@ -1322,7 +1520,9 @@ const PROBillingPageContent = () => {
                         <p className="text-[11px] text-slate-500 capitalize">{tp.treatment_type} · {tp.duration} {tp.duration_unit}</p>
                       </div>
                       {isAlreadyBilled ? (
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded-full flex-shrink-0">✓ BILLED</span>
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded-full flex-shrink-0">
+                          Already billed{tp.billed_in_bill_number ? ` (#${tp.billed_in_bill_number})` : ''}
+                        </span>
                       ) : (
                         <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full flex-shrink-0">AWAITING</span>
                       )}
@@ -1335,6 +1535,197 @@ const PROBillingPageContent = () => {
                   <CheckCircle className="w-3.5 h-3.5" />
                   {selectedPlanIds.length} plan(s) selected — set price per line item in the section below
                 </p>
+              )}
+            </div>
+          )}
+
+          {/* Previous Visits History (Collapsed by default, strictly read-only with opt-in Add only for genuinely unbilled old items) */}
+          {previousVisits.length > 0 && (
+            <div className="border border-slate-200 rounded-2xl bg-slate-50/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setHistoryExpanded(prev => !prev)}
+                className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-100/80 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-slate-600" />
+                  <span className="text-xs font-bold text-slate-800">
+                    Previous visits history ({previousVisits.length})
+                  </span>
+                  {previousVisits.some(v => v.has_unbilled_items) ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                      Has Unbilled Item(s)
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                      Read-Only
+                    </span>
+                  )}
+                </div>
+                <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+              </button>
+
+              {historyExpanded && (
+                <div className="p-4 pt-2 space-y-3 border-t border-slate-200 bg-white text-xs">
+                  <p className="text-[11px] text-slate-500">
+                    Items from previous visits are NEVER auto-added to a new bill. Already-billed or partially-paid items cannot be billed again; genuinely unbilled items may be added explicitly below.
+                  </p>
+                  {previousVisits.map(visit => {
+                    const rxList = visit.prescription?.items || [];
+                    const tpList = visit.treatment_plans || [];
+                    const pkgList = visit.packages || [];
+                    const vBills = visit.bills || [];
+                    return (
+                      <div key={visit.appointment_id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+                          <div>
+                            <span className="font-bold text-slate-800">
+                              Visit #{visit.appointment_id} • {visit.appointment_date || '-'}
+                            </span>
+                            <span className="text-slate-500 ml-2">
+                              {visit.doctor_name ? `Dr. ${visit.doctor_name}` : 'Doctor'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {vBills.length === 0 ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                No Visit Bill
+                              </span>
+                            ) : (
+                              vBills.map(vb => (
+                                <span
+                                  key={vb.bill_id}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    vb.payment_status === 'paid'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}
+                                >
+                                  #{vb.bill_number}: {vb.payment_status === 'paid' ? 'Paid' : `Paid ${formatCurrency(vb.paid_amount)} / Due ${formatCurrency(vb.due_amount)}`}
+                                </span>
+                              ))
+                            )}
+                          </div>
+                        </div>
+
+                        {tpList.length === 0 && rxList.length === 0 && pkgList.length === 0 && (
+                          <p className="text-[11px] text-slate-400 italic">No treatment plans, prescriptions, or packages recorded on this visit.</p>
+                        )}
+
+                        {/* Previous Visit Treatment Plans */}
+                        {tpList.map(tp => {
+                          const isBilled = tp.billing_status === 'billed' || tp.is_billed;
+                          const isAddedNow = form.items.some(it => Number(it.treatment_plan_id) === Number(tp.treatment_id));
+                          return (
+                            <div key={`tp-${tp.treatment_id}`} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200">
+                              <div>
+                                <span className="text-[10px] font-bold uppercase text-emerald-700 mr-1.5">[Treatment]</span>
+                                <span className="font-semibold text-slate-800">{tp.treatment_name}</span>
+                              </div>
+                              {isBilled ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                                  Already billed{tp.billed_in_bill_number ? ` (#${tp.billed_in_bill_number})` : ''}
+                                </span>
+                              ) : (
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Unbilled</span>
+                                  <button
+                                    type="button"
+                                    disabled={isAddedNow}
+                                    onClick={() => handleAddHistoryItemToBill('treatment_plan', tp)}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#1565C0] hover:bg-[#0D47A1] text-white disabled:bg-slate-200 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed transition"
+                                  >
+                                    {isAddedNow ? 'Added' : 'Add to this bill'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* Previous Visit Prescription Items */}
+                        {rxList.map(rxIt => {
+                          const isBilled = Boolean(rxIt.is_billed);
+                          const isAddedNow = form.items.some(it => Number(it.rx_item_id) === Number(rxIt.id));
+                          return (
+                            <div key={`rx-${rxIt.id}`} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200">
+                              <div>
+                                <span className="text-[10px] font-bold uppercase text-[#1565C0] mr-1.5">[Medicine]</span>
+                                <span className="font-semibold text-slate-800">{rxIt.medicine_name}</span>
+                                <span className="text-slate-400 text-[11px] ml-1.5">({rxIt.dosage || '-'} · Qty {rxIt.quantity || 1})</span>
+                              </div>
+                              {isBilled ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                                  Already billed{rxIt.billed_in_bill_number ? ` (#${rxIt.billed_in_bill_number})` : ''}
+                                </span>
+                              ) : (
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Unbilled</span>
+                                  <button
+                                    type="button"
+                                    disabled={isAddedNow}
+                                    onClick={() => handleAddHistoryItemToBill('rx_item', rxIt)}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#1565C0] hover:bg-[#0D47A1] text-white disabled:bg-slate-200 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed transition"
+                                  >
+                                    {isAddedNow ? 'Added' : 'Add to this bill'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* Previous Visit Multi-Session Packages */}
+                        {pkgList.map(pk => (
+                          <div key={`pk-${pk.package_id}`} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase text-purple-700 mr-1.5">[Package]</span>
+                              <span className="font-semibold text-slate-800">{pk.package_name}</span>
+                              <span className="text-slate-500 text-[11px] ml-2">({formatCurrency(pk.final_amount)})</span>
+                            </div>
+                            {pk.already_billed ? (
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                  Already billed · Paid: {formatCurrency(pk.paid_amount)} | Due: {formatCurrency(pk.due_amount)}
+                                </span>
+                                {Number(pk.due_amount || 0) > 0.01 && pk.invoice_id && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        const bRes = await proApi.getBillDetails(pk.invoice_id);
+                                        if (bRes?.success && bRes.data) {
+                                          setPaymentModalBill(bRes.data);
+                                          setShowPaymentModal(true);
+                                        }
+                                      } catch {
+                                        showToast('Could not load invoice for payment', 'error');
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer transition"
+                                  >
+                                    Collect Payment
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Unbilled</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePackageSelect(String(pk.package_id))}
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#1565C0] hover:bg-[#0D47A1] text-white cursor-pointer transition"
+                                >
+                                  Add Package to Bill
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}

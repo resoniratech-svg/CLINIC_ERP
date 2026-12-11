@@ -146,7 +146,7 @@ export const ExcelImportPage = () => {
       {
         'Sl. No.': 'SL-101',
         'Patient Name': 'Ramesh Kumar',
-        'Mobile Number': '9876543210',
+        'Mobile Number': '7036670881',
         'Age': 45,
         'Gender': 'male',
         'Village': 'Gandhi Nagar',

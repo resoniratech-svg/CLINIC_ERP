@@ -60,9 +60,8 @@ export function formatBranchHeader(branchName) {
  * Parses a phone string (possibly containing multiple numbers separated by '/') into clickable tel: entries.
  */
 export function parsePhoneLinks(phoneStr) {
-  const text = String(phoneStr || CLINIC_INFO.phoneDisplay).trim();
-  if (!text) return CLINIC_INFO.phones;
-  return text
+  const resolved = sanitizeBranchPhone(phoneStr);
+  return resolved
     .split('/')
     .map((part) => part.trim())
     .filter(Boolean)
@@ -75,4 +74,31 @@ export function parsePhoneLinks(phoneStr) {
         : `+${digits}`;
       return { label: part, href: `tel:${normalized}` };
     });
+}
+
+const PLACEHOLDER_ADDRS = ['hyderabad, telangana', 'hyderabad', 'clinic address', 'n/a', '-'];
+const PLACEHOLDER_PHONES = ['9876543210', '+91 9876543210', '+919876543210', '0000000000', '1234567890', '-'];
+
+export function sanitizeBranchAddress(val) {
+  const s = val === null || val === undefined ? '' : String(val).trim();
+  if (!s || ['null', 'undefined', 'nan'].includes(s.toLowerCase()) || PLACEHOLDER_ADDRS.includes(s.toLowerCase())) {
+    return CLINIC_INFO.fullAddress;
+  }
+  return s;
+}
+
+export function sanitizeBranchPhone(val) {
+  const s = val === null || val === undefined ? '' : String(val).trim();
+  if (!s || ['null', 'undefined', 'nan'].includes(s.toLowerCase()) || PLACEHOLDER_PHONES.includes(s.toLowerCase())) {
+    return CLINIC_INFO.phoneDisplay;
+  }
+  return s;
+}
+
+export function sanitizeBranchEmail(val) {
+  const s = val === null || val === undefined ? '' : String(val).trim();
+  if (!s || ['null', 'undefined', 'nan', 'admin@hospital.com'].includes(s.toLowerCase())) {
+    return CLINIC_INFO.email;
+  }
+  return s;
 }

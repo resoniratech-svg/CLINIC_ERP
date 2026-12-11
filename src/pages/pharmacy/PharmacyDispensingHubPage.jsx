@@ -21,8 +21,10 @@ import {
   ChevronUp,
   X,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
+  Printer
 } from 'lucide-react';
+import { DispenseSheetModal } from '../../components/pharmacy/DispenseSheetModal';
 
 export const PharmacyDispensingHubPage = () => {
   const { tab } = useParams();
@@ -40,6 +42,7 @@ export const PharmacyDispensingHubPage = () => {
   const [search, setSearch] = useState(urlSearch || urlPatientId || '');
   const [dateFilter, setDateFilter] = useState('');
   const [expandedRows, setExpandedRows] = useState({});
+  const [dispenseSheetRxId, setDispenseSheetRxId] = useState(null);
 
   const toggleRowExpanded = (id) => {
     setExpandedRows((prev) => ({
@@ -435,6 +438,17 @@ export const PharmacyDispensingHubPage = () => {
 
                           <td className="p-4 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2">
+                              {['dispensed', 'partially_dispensed'].includes(rx.pharmacy_status || rx.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDispenseSheetRxId(rxId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-[#1565C0] hover:bg-blue-100 rounded-xl text-xs font-bold transition cursor-pointer"
+                                  title="View / Print Dispense Sheet"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>Dispense Sheet</span>
+                                </button>
+                              )}
                               {activeTab === 'history' && items.length > 0 && (
                                 <button
                                   type="button"
@@ -566,13 +580,25 @@ export const PharmacyDispensingHubPage = () => {
                       </div>
                     </div>
 
-                    <Link
-                      to={`/pharmacy/prescriptions/${rxId}/process`}
-                      className="w-full flex items-center justify-center gap-1.5 py-2.5 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white rounded-xl text-xs font-bold transition shadow-2xs"
-                    >
-                      <span>{rx.pharmacy_status === 'dispensed' || rx.status === 'dispensed' ? 'View Details' : 'Process Prescription'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      {['dispensed', 'partially_dispensed'].includes(rx.pharmacy_status || rx.status) && (
+                        <button
+                          type="button"
+                          onClick={() => setDispenseSheetRxId(rxId)}
+                          className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Dispense Sheet</span>
+                        </button>
+                      )}
+                      <Link
+                        to={`/pharmacy/prescriptions/${rxId}/process`}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white rounded-xl text-xs font-bold transition shadow-2xs"
+                      >
+                        <span>{rx.pharmacy_status === 'dispensed' || rx.status === 'dispensed' ? 'View Details' : 'Process Prescription'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
                   </div>
                 );
               })}
@@ -580,6 +606,13 @@ export const PharmacyDispensingHubPage = () => {
           </>
         )}
       </div>
+
+      <DispenseSheetModal
+        isOpen={Boolean(dispenseSheetRxId)}
+        prescriptionId={dispenseSheetRxId}
+        initialMode="reopen"
+        onClose={() => setDispenseSheetRxId(null)}
+      />
     </div>
   );
 };

@@ -15,10 +15,12 @@ import {
   Calendar,
   AlertCircle,
   XCircle,
-  Check
+  Check,
+  Printer
 } from 'lucide-react';
 import { pharmacyApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { DispenseSheetModal } from '../../components/pharmacy/DispenseSheetModal';
 import { useToast } from '../../context/ToastContext';
 
 export const PrescriptionQueuePage = () => {
@@ -28,6 +30,7 @@ export const PrescriptionQueuePage = () => {
   const [error, setError] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [dispenseSheetRxId, setDispenseSheetRxId] = useState(null);
 
   const fetchQueue = useCallback(async (customSearch = searchTerm) => {
     setLoading(true);
@@ -409,27 +412,40 @@ export const PrescriptionQueuePage = () => {
 
                         {/* Action Link */}
                         <td className="py-3 px-4 text-right">
-                          <Link
-                            to={`/pharmacy/prescriptions/${rxId}/process`}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer ${
-                              isDispensed
-                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                                : 'bg-[#1565C0] hover:bg-[#0D47A1] text-white shadow-xs'
-                            }`}
-                          >
-                            {isDispensed ? (
-                              <>
-                                <Eye className="w-3.5 h-3.5 text-slate-500" />
-                                <span>View Details</span>
-                              </>
-                            ) : (
-                              <>
-                                <Pill className="w-3.5 h-3.5" />
-                                <span>Dispense Medicines</span>
-                                <ArrowRight className="w-3.5 h-3.5" />
-                              </>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {(item.pharmacy_status === 'dispensed' || item.pharmacy_status === 'partially_dispensed') && (
+                              <button
+                                type="button"
+                                onClick={() => setDispenseSheetRxId(rxId)}
+                                title="View / Print Dispense Sheet"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 font-bold text-xs rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-200 transition cursor-pointer"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>Dispense Sheet</span>
+                              </button>
                             )}
-                          </Link>
+                            <Link
+                              to={`/pharmacy/prescriptions/${rxId}/process`}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer ${
+                                isDispensed
+                                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                  : 'bg-[#1565C0] hover:bg-[#0D47A1] text-white shadow-xs'
+                              }`}
+                            >
+                              {isDispensed ? (
+                                <>
+                                  <Eye className="w-3.5 h-3.5 text-slate-500" />
+                                  <span>View Details</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Pill className="w-3.5 h-3.5" />
+                                  <span>Dispense Medicines</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </>
+                              )}
+                            </Link>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -481,27 +497,40 @@ export const PrescriptionQueuePage = () => {
                         {getPaymentBadge(item.payment_status)}
                       </div>
 
-                      <Link
-                        to={`/pharmacy/prescriptions/${rxId}/process`}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold text-xs rounded-xl shadow-2xs transition ${
-                          isDispensed
-                            ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                            : 'bg-[#1565C0] hover:bg-[#0D47A1] text-white shadow-xs'
-                        }`}
-                      >
-                        {isDispensed ? (
-                          <>
-                            <Eye className="w-3.5 h-3.5 text-slate-500" />
-                            <span>View Details</span>
-                          </>
-                        ) : (
-                          <>
-                            <Pill className="w-3.5 h-3.5" />
-                            <span>Dispense Medicines</span>
-                            <ArrowRight className="w-3 h-3" />
-                          </>
+                      <div className="flex items-center gap-2">
+                        {(item.pharmacy_status === 'dispensed' || item.pharmacy_status === 'partially_dispensed') && (
+                          <button
+                            type="button"
+                            onClick={() => setDispenseSheetRxId(rxId)}
+                            title="View / Print Dispense Sheet"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 font-bold text-xs rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-200 transition cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Sheet</span>
+                          </button>
                         )}
-                      </Link>
+                        <Link
+                          to={`/pharmacy/prescriptions/${rxId}/process`}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold text-xs rounded-xl shadow-2xs transition ${
+                            isDispensed
+                              ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                              : 'bg-[#1565C0] hover:bg-[#0D47A1] text-white shadow-xs'
+                          }`}
+                        >
+                          {isDispensed ? (
+                            <>
+                              <Eye className="w-3.5 h-3.5 text-slate-500" />
+                              <span>View Details</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pill className="w-3.5 h-3.5" />
+                              <span>Dispense Medicines</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </>
+                          )}
+                        </Link>
+                      </div>
                     </div>
                   </div>
                 );
@@ -510,6 +539,13 @@ export const PrescriptionQueuePage = () => {
           </>
         )}
       </div>
+
+      <DispenseSheetModal
+        isOpen={Boolean(dispenseSheetRxId)}
+        prescriptionId={dispenseSheetRxId}
+        initialMode="reopen"
+        onClose={() => setDispenseSheetRxId(null)}
+      />
     </div>
   );
 };

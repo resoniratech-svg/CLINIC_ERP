@@ -112,6 +112,8 @@ export const pharmacyApi = {
   updateItemDispenseStatus: (itemId, data) => axiosClient.put(`/pharmacy/prescriptions/items/${itemId}/status`, data),
   saveDispenseDraft: (id, data) => axiosClient.post(`/pharmacy/prescriptions/${id}/dispense/draft`, data),
   completeDispensing: (id, data) => axiosClient.post(`/pharmacy/prescriptions/${id}/dispense/complete`, data),
+  getDispenseSlips: (id) => axiosClient.get(`/pharmacy/prescriptions/${id}/dispense-slips`),
+  recordDispenseSlipPrint: (id, data) => axiosClient.post(`/pharmacy/prescriptions/${id}/dispense-slips/print`, data),
 
   // 4. Inventory & Medicine Master
   getMedicines: (params) => axiosClient.get('/pharmacy/medicines', { params }),

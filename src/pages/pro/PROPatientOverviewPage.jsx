@@ -270,6 +270,9 @@ export const PROPatientOverviewPage = () => {
   }
 
   const { patient, consultation, prescription, financials, crm, treatment_plans, appointment } = overview;
+  const currentVisit = overview.current_visit || null;
+  const currentVisitTps = currentVisit ? (currentVisit.treatment_plans || []) : (treatment_plans || []);
+  const currentVisitRx = currentVisit ? currentVisit.prescription : prescription;
   const isReadyForHandoff = checklist?.ready_for_pro_completion;
 
   // proBills — plain computed value (not a hook — hooks cannot appear after conditional early returns)
@@ -281,15 +284,20 @@ export const PROPatientOverviewPage = () => {
     ? roundMoney(Math.max(computedBalanceDue, Number(checklist.metadata.balance_due) || 0))
     : computedBalanceDue;
 
-  // Build prefilled Create Bill URL preserving treatment plans, prescriptions, packages, and returnTo target
+  // Build prefilled Create Bill URL strictly scoped to CURRENT visit unbilled items only
   const buildPrefilledCreateBillUrl = (returnTab = 'checklist') => {
     const params = new URLSearchParams();
     params.set('patient_id', patient?.patient_id || patientId);
+    const activeApptId = currentVisit?.appointment_id || appointment?.appointment_id;
+    if (activeApptId) params.set('appointment_id', activeApptId);
     if (consultation?.doctor_id) params.set('doctor_id', consultation.doctor_id);
 
-    const activeUnbilledPlans = (treatment_plans || []).filter(tp => tp.billing_status !== 'billed');
-    const candidatePlans = activeUnbilledPlans.length > 0 ? activeUnbilledPlans : (treatment_plans || []);
-    const activePkg = (crm?.packages || []).find(pk => pk.payment_status !== 'paid');
+    const activeUnbilledPlans = currentVisitTps.filter(tp => tp.billing_status !== 'billed' && !tp.is_billed);
+    const candidatePlans = activeUnbilledPlans;
+    const visitPkgs = currentVisit?.packages?.length ? currentVisit.packages : (crm?.packages || []);
+    const activePkg = visitPkgs.find(
+      pk => !pk.already_billed && !pk.invoice_id && (!pk.billing_status || pk.billing_status === 'unbilled') && pk.payment_status === 'unpaid'
+    );
 
     if (activePkg && candidatePlans.length === 0) {
       params.set('bill_type', 'package');
@@ -298,9 +306,10 @@ export const PROPatientOverviewPage = () => {
       params.set('bill_type', 'treatment');
     }
 
-    if (prescription?.prescription_id && (prescription?.items?.length || 0) > 0) {
-      params.set('prescription_id', prescription.prescription_id);
-      params.set('rx_items', JSON.stringify((prescription.items || []).map(item => ({
+    const unbilledRxItems = (currentVisitRx?.items || []).filter(item => !item.is_billed);
+    if (currentVisitRx?.prescription_id && unbilledRxItems.length > 0) {
+      params.set('prescription_id', currentVisitRx.prescription_id);
+      params.set('rx_items', JSON.stringify(unbilledRxItems.map(item => ({
         id: item.id,
         medicine_name: getMedicineName(item),
         quantity: item.quantity ?? 1,
@@ -357,8 +366,8 @@ export const PROPatientOverviewPage = () => {
   // Does NOT re-run on subsequent tab clicks — preserves user's checkbox selections
   const initBillingReviewOnce = () => {
     if (billingInitialized) return; // already initialized — don't reset user's selections
-    const rxItems = prescription?.items || [];
-    const tpItems = treatment_plans || [];
+    const rxItems = (currentVisitRx?.items || []).filter(it => !it.is_billed);
+    const tpItems = currentVisitTps.filter(tp => tp.billing_status !== 'billed' && !tp.is_billed);
     const initialSelected = new Set();
     const initialEdits = {};
     rxItems.forEach(item => {
@@ -645,8 +654,11 @@ export const PROPatientOverviewPage = () => {
 
       {/* MERGED TAB: Prescriptions, Treatment Plans & Packages (Unified Review & Billing) */}
       {['billing_review', 'prescription', 'packages'].includes(activeTab) && (() => {
-        const rxItems = prescription?.items || [];
-        const tpItems = treatment_plans || [];
+        const rxItems = currentVisitRx?.items || [];
+        const tpItems = currentVisitTps;
+        const currentTpIdSet = new Set(tpItems.map(tp => tp.treatment_id));
+        const historicalRx = (overview.history?.prescriptions || []).filter(p => !currentVisitRx || p.prescription_id !== currentVisitRx.prescription_id);
+        const historicalTp = (treatment_plans || []).filter(tp => !currentTpIdSet.has(tp.treatment_id));
         const totalItems = rxItems.length + tpItems.length;
         const totalSelected = selectedBillingIds.size;
         const anySelected = totalSelected > 0;
@@ -662,8 +674,9 @@ export const PROPatientOverviewPage = () => {
               sourceType: 'prescription',
               sourceId: item.id,
               name: displayName,
-              badgeLabel: 'Prescription',
-              badgeClass: 'bg-blue-50 text-[#1565C0] border-blue-100',
+              badgeLabel: item.is_billed ? 'Prescription · Billed' : 'Prescription',
+              badgeClass: item.is_billed ? 'bg-slate-100 text-slate-500 border-slate-200' : 'bg-blue-50 text-[#1565C0] border-blue-100',
+              isBilled: Boolean(item.is_billed),
               data: item,
             };
           }),
@@ -672,14 +685,17 @@ export const PROPatientOverviewPage = () => {
             sourceType: 'treatment_plan',
             sourceId: tp.treatment_id,
             name: tp.treatment_name,
-            badgeLabel: 'Treatment Plan',
-            badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-100',
+            badgeLabel: (tp.billing_status === 'billed' || tp.is_billed) ? 'Treatment · Billed' : 'Treatment Plan',
+            badgeClass: (tp.billing_status === 'billed' || tp.is_billed) ? 'bg-slate-100 text-slate-500 border-slate-200' : 'bg-emerald-50 text-emerald-700 border-emerald-100',
+            isBilled: tp.billing_status === 'billed' || Boolean(tp.is_billed),
             data: tp,
           }))
         ];
 
         // Toggle a single item's selection — NEVER mutates source arrays
         const toggleItem = (key) => {
+          const matched = unifiedItems.find(u => u.id === key);
+          if (matched?.isBilled) return;
           setSelectedBillingIds(prev => {
             const next = new Set(prev);
             if (next.has(key)) { next.delete(key); } else { next.add(key); }
@@ -688,7 +704,7 @@ export const PROPatientOverviewPage = () => {
         };
 
         const selectAll = () => {
-          setSelectedBillingIds(new Set(unifiedItems.map(it => it.id)));
+          setSelectedBillingIds(new Set(unifiedItems.filter(it => !it.isBilled).map(it => it.id)));
         };
 
         const selectNone = () => setSelectedBillingIds(new Set());
@@ -706,15 +722,17 @@ export const PROPatientOverviewPage = () => {
         };
 
         const handleGenerateBill = () => {
-          const selectedRx = rxItems.filter(item => selectedBillingIds.has(`rx-${item.id}`));
-          const selectedTp = tpItems.filter(tp => selectedBillingIds.has(`tp-${tp.treatment_id}`));
+          const selectedRx = rxItems.filter(item => !item.is_billed && selectedBillingIds.has(`rx-${item.id}`));
+          const selectedTp = tpItems.filter(tp => tp.billing_status !== 'billed' && !tp.is_billed && selectedBillingIds.has(`tp-${tp.treatment_id}`));
           // oxlint-disable-next-line no-undef
           const params = new URLSearchParams();
           params.set('patient_id', patient.patient_id);
+          const activeApptId = currentVisit?.appointment_id || appointment?.appointment_id;
+          if (activeApptId) params.set('appointment_id', activeApptId);
           if (consultation?.doctor_id) params.set('doctor_id', consultation.doctor_id);
           params.set('bill_type', 'treatment');
-          if (prescription?.prescription_id && selectedRx.length > 0) {
-            params.set('prescription_id', prescription.prescription_id);
+          if (currentVisitRx?.prescription_id && selectedRx.length > 0) {
+            params.set('prescription_id', currentVisitRx.prescription_id);
           }
           if (selectedRx.length > 0) {
             params.set('rx_items', JSON.stringify(selectedRx.map(item => {
@@ -827,17 +845,21 @@ export const PROPatientOverviewPage = () => {
                     return (
                       <div key={key}>
                         {/* Main row */}
-                        <div className="px-5 py-3.5 flex items-center gap-3">
+                        <div className={`px-5 py-3.5 flex items-center gap-3 ${item.isBilled ? 'opacity-65 bg-slate-50/50' : ''}`}>
                           {/* Checkbox */}
                           <button
                             onClick={() => toggleItem(key)}
-                            className="shrink-0 cursor-pointer"
-                            title={isSelected ? 'Uncheck to exclude from bill' : 'Check to include in bill'}
+                            disabled={item.isBilled}
+                            className={`shrink-0 ${item.isBilled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                            title={item.isBilled ? 'Already billed on an invoice' : isSelected ? 'Uncheck to exclude from bill' : 'Check to include in bill'}
                           >
-                            {isSelected
-                              ? <CheckSquare className="w-4 h-4 text-[#1565C0]" />
-                              : <Square className="w-4 h-4 text-slate-300 hover:text-slate-500" />
-                            }
+                            {item.isBilled ? (
+                              <CheckCircle className="w-4 h-4 text-emerald-600" />
+                            ) : isSelected ? (
+                              <CheckSquare className="w-4 h-4 text-[#1565C0]" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-300 hover:text-slate-500" />
+                            )}
                           </button>
 
                           {/* Type badge */}
@@ -998,11 +1020,47 @@ export const PROPatientOverviewPage = () => {
               {totalItems > 0 && (
                 <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/40">
                   <span className="text-[11px] text-slate-400">
-                    {totalSelected} of {totalItems} item{totalItems !== 1 ? 's' : ''} selected for billing
+                    {totalSelected} of {totalItems} current-visit item{totalItems !== 1 ? 's' : ''} selected for billing
                   </span>
                 </div>
               )}
             </div>
+
+            {/* Read-only Historical Visits (Prescriptions & Treatments from prior visits stay visible in history) */}
+            {(historicalRx.length > 0 || historicalTp.length > 0) && (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
+                <h3 className="text-xs font-black text-slate-700 uppercase tracking-wider flex items-center gap-2">
+                  <History className="w-4 h-4 text-slate-500" />
+                  <span>Previous Visits Prescriptions &amp; Treatment History ({historicalRx.length + historicalTp.length})</span>
+                </h3>
+                <div className="space-y-2 text-xs">
+                  {historicalTp.map(tp => (
+                    <div key={`hist-tp-${tp.treatment_id}`} className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-800">{tp.treatment_name}</span>
+                        <span className="text-slate-500 ml-2 capitalize">({tp.treatment_type || 'Treatment'} · {tp.visit_date || formatDate(tp.created_at)})</span>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        tp.billing_status === 'billed' || tp.is_billed ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}>
+                        {tp.billing_status === 'billed' || tp.is_billed ? `BILLED${tp.billed_in_bill_number ? ` (#${tp.billed_in_bill_number})` : ''}` : 'UNBILLED'}
+                      </span>
+                    </div>
+                  ))}
+                  {historicalRx.map(pr => (
+                    <div key={`hist-rx-${pr.prescription_id}`} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-800">Prescription #{pr.prescription_id} • {pr.doctor_name ? `Dr. ${pr.doctor_name}` : 'Doctor'}</span>
+                        <span className="text-[11px] text-slate-400">{formatDate(pr.created_at)}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {(pr.items || []).map(it => `${it.medicine_name || 'Medicine'} (${it.dosage || '-'})`).join(', ') || 'No medicine items'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Section: Enrolled CRM Packages (Only shown when patient actually has active packages) */}
             {crm?.packages && crm.packages.length > 0 && (
@@ -1097,33 +1155,56 @@ export const PROPatientOverviewPage = () => {
               </div>
             )}
 
-            {/* Unbilled Treatment Plans Notification Callout */}
-            {treatment_plans && treatment_plans.length > 0 && (
-              <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="text-xs font-bold text-[#1565C0] flex items-center gap-1.5">
-                    <Stethoscope className="w-3.5 h-3.5" />
-                    <span>Doctor Prescribed Treatments Awaiting Invoicing ({treatment_plans.length})</span>
-                  </span>
+            {/* Unbilled Current-Visit Treatment Plans Notification Callout */}
+            {(() => {
+              const awaitTps = currentVisitTps.filter(tp => tp.billing_status !== 'billed' && !tp.is_billed);
+              if (awaitTps.length === 0) return null;
+              return (
+                <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="text-xs font-bold text-[#1565C0] flex items-center gap-1.5">
+                      <Stethoscope className="w-3.5 h-3.5" />
+                      <span>Current Visit Treatments Awaiting Invoicing ({awaitTps.length})</span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {awaitTps.map(tp => {
+                      const singleParams = new URLSearchParams();
+                      singleParams.set('patient_id', patient.patient_id);
+                      if (currentVisit?.appointment_id) singleParams.set('appointment_id', currentVisit.appointment_id);
+                      singleParams.set('doctor_id', tp.doctor_id || consultation?.doctor_id || '');
+                      singleParams.set('bill_type', 'treatment');
+                      singleParams.set('tp_items', JSON.stringify([{
+                        treatment_id: tp.treatment_id,
+                        treatment_name: tp.treatment_name,
+                        treatment_type: tp.treatment_type || 'Treatment',
+                        doctor_id: tp.doctor_id || consultation?.doctor_id || '',
+                        duration: tp.duration ?? '',
+                        duration_unit: tp.duration_unit ?? 'days',
+                        amount: ''
+                      }]));
+                      singleParams.set('treatment_name', tp.treatment_name);
+                      singleParams.set('treatment_type', tp.treatment_type || 'Treatment');
+                      singleParams.set('returnTo', `/pro/patients/${patient.patient_id}?tab=financials`);
+                      return (
+                        <div key={tp.treatment_id} className="p-2.5 bg-white rounded-lg border border-blue-100 flex items-center justify-between gap-2 text-xs">
+                          <div>
+                            <div className="font-bold text-slate-900">{tp.treatment_name}</div>
+                            <div className="text-[10px] text-slate-500">Duration: {tp.duration || 'N/A'} {tp.duration_unit || 'days'}</div>
+                          </div>
+                          <Link
+                            to={`/pro/billing/new?${singleParams.toString()}`}
+                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-lg text-[11px] font-bold transition border border-blue-200 shrink-0"
+                          >
+                            + Bill Treatment
+                          </Link>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {treatment_plans.map(tp => (
-                    <div key={tp.treatment_id} className="p-2.5 bg-white rounded-lg border border-blue-100 flex items-center justify-between gap-2 text-xs">
-                      <div>
-                        <div className="font-bold text-slate-900">{tp.treatment_name}</div>
-                        <div className="text-[10px] text-slate-500">Duration: {tp.duration || 'N/A'} {tp.duration_unit || 'days'}</div>
-                      </div>
-                      <Link
-                        to={`/pro/billing/new?patient_id=${patient.patient_id}&doctor_id=${tp.doctor_id || consultation?.doctor_id || ''}&treatment_name=${encodeURIComponent(tp.treatment_name)}&treatment_type=${encodeURIComponent(tp.treatment_type || 'Treatment')}`}
-                        className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-lg text-[11px] font-bold transition border border-blue-200 shrink-0"
-                      >
-                        + Bill Treatment
-                      </Link>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Active PRO Treatment & Package Bills */}
             {(() => {

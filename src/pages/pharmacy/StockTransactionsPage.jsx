@@ -13,8 +13,10 @@ import {
   Sliders,
   Calendar,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Printer
 } from 'lucide-react';
+import { DispenseSheetModal } from '../../components/pharmacy/DispenseSheetModal';
 
 export const StockTransactionsPage = () => {
   const [transactions, setTransactions] = useState([]);
@@ -23,6 +25,7 @@ export const StockTransactionsPage = () => {
   const [typeFilter, setTypeFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [batchFilter, setBatchFilter] = useState('');
+  const [dispenseSheetRxId, setDispenseSheetRxId] = useState(null);
   const { showToast } = useToast();
 
   const fetchTransactions = async () => {
@@ -241,7 +244,23 @@ export const StockTransactionsPage = () => {
                         </span>
                       </td>
                       <td className="p-4 text-slate-600 max-w-xs truncate" title={tx.reference || '—'}>
-                        {tx.reference || '—'}
+                        <div className="flex items-center gap-2">
+                          <span className="truncate">{tx.reference || '—'}</span>
+                          {tx.transaction_type === 'out' && /^Rx\s*#(\d+)/i.test(tx.reference || '') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const m = String(tx.reference || '').match(/Rx\s*#(\d+)/i);
+                                if (m?.[1]) setDispenseSheetRxId(m[1]);
+                              }}
+                              title="View / Print Dispense Sheet"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-200 rounded-lg text-[10px] font-bold transition cursor-pointer shrink-0"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>Sheet</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="p-4 font-semibold text-slate-800">{tx.performed_by_name || 'Pharmacist'}</td>
                     </tr>
@@ -252,6 +271,13 @@ export const StockTransactionsPage = () => {
           </div>
         )}
       </div>
+
+      <DispenseSheetModal
+        isOpen={Boolean(dispenseSheetRxId)}
+        prescriptionId={dispenseSheetRxId}
+        initialMode="reopen"
+        onClose={() => setDispenseSheetRxId(null)}
+      />
     </div>
   );
 };

@@ -173,7 +173,7 @@ export const EditLeadModal = ({ isOpen, onClose, lead, onLeadUpdated, isOutbound
                 setFormData({ ...formData, mobile_number: text.replace(/\D/g, '').slice(0, 10) });
               }}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="e.g. 9876543210"
+              placeholder="e.g. 7036670881"
             />
           </div>
         </div>

@@ -58,7 +58,6 @@ export const ProfileSettingsPage = () => {
             : [
                 { branch_id: 1, branch_name: 'Karimnagar Main Branch', branch_code: 'KRM001' },
                 { branch_id: 2, branch_name: 'Isolation Branch 2', branch_code: 'ISO2' },
-                { branch_id: 3, branch_name: 'Hyderabad Main Branch', branch_code: 'HYD001' },
               ];
           setBranches(branchList);
 
@@ -480,7 +479,7 @@ export const ProfileSettingsPage = () => {
                     const text = e.clipboardData?.getData('text') || '';
                     setEditForm({ ...editForm, mobile_number: text.replace(/\D/g, '').slice(0, 10) });
                   }}
-                  placeholder="e.g. 9876543210"
+                  placeholder="e.g. 7036670881"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium text-slate-900"
                 />
               </div>
@@ -523,7 +522,7 @@ export const ProfileSettingsPage = () => {
                   required
                   value={editForm.branch_name}
                   onChange={(e) => setEditForm({ ...editForm, branch_name: e.target.value })}
-                  placeholder="e.g. Hyderabad Central Branch"
+                  placeholder="e.g. Karimnagar Main Branch"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-900"
                 />
               </div>

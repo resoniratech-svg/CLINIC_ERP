@@ -1,5 +1,12 @@
 import React from 'react';
-import { CLINIC_INFO, formatBranchHeader, parsePhoneLinks } from '../../config/clinicInfo';
+import {
+  CLINIC_INFO,
+  formatBranchHeader,
+  parsePhoneLinks,
+  sanitizeBranchAddress,
+  sanitizeBranchPhone,
+  sanitizeBranchEmail
+} from '../../config/clinicInfo';
 
 /**
  * Shared Clinic Header for non-receipt printable documents (e.g. Refund Voucher, Pharmacy Dispensing Slip).
@@ -15,9 +22,9 @@ export const ClinicPrintHeader = ({
   badgeClassName = 'bg-slate-100 text-slate-800 border-slate-300'
 }) => {
   const branchHeader = formatBranchHeader(branchName);
-  const resolvedAddress = branchAddress || CLINIC_INFO.fullAddress;
-  const resolvedPhone = branchPhone || CLINIC_INFO.phoneDisplay;
-  const resolvedEmail = branchEmail || CLINIC_INFO.email;
+  const resolvedAddress = sanitizeBranchAddress(branchAddress);
+  const resolvedPhone = sanitizeBranchPhone(branchPhone);
+  const resolvedEmail = sanitizeBranchEmail(branchEmail);
   const phoneLinks = parsePhoneLinks(resolvedPhone);
 
   return (

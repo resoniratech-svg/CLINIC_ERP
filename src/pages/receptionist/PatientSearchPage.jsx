@@ -227,7 +227,7 @@ export const PatientSearchPage = () => {
                   const patientName = p.full_name || p.patient_name || 'Patient';
                   const regExpiry = p.registration_expiry || p.expiry_date;
                   const isExp = p.registration_status === 'expired' || (regExpiry && new Date(regExpiry) < new Date());
-                  const location = p.village || p.village_mandal || 'Hyderabad';
+                  const location = p.village || p.village_mandal || 'Karimnagar';
                   const doctorName = p.current_doctor_name || p.doctor_name;
 
                   return (

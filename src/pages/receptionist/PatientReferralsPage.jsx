@@ -220,7 +220,7 @@ export const PatientReferralsPage = () => {
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                      <HighlightMatch text={p.mobile_number} query={query} /> • {p.village || p.village_mandal || 'Hyderabad'}
+                      <HighlightMatch text={p.mobile_number} query={query} /> • {p.village || p.village_mandal || 'Karimnagar'}
                     </div>
                   </div>
                 </div>
@@ -256,7 +256,7 @@ export const PatientReferralsPage = () => {
                   const text = e.clipboardData?.getData('text') || '';
                   setFormData({ ...formData, mobile_number: text.replace(/\D/g, '').slice(0, 10) });
                 }}
-                placeholder="e.g. 9876543210"
+                placeholder="e.g. 7036670881"
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none font-mono"
               />
             </div>

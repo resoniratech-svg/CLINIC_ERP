@@ -195,7 +195,7 @@ export const InboundCallsPage = () => {
               </div>
               <input
                 type="tel"
-                placeholder="Enter 10-digit mobile number (e.g. 9876543210)"
+                placeholder="Enter 10-digit mobile number (e.g. 7036670881)"
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 onKeyDown={(e) => e.key === 'Enter' && handleSearch()}

@@ -87,7 +87,7 @@ export const ForgotPasswordModal = ({ isOpen, onClose }) => {
                   setIdentifier(pasted.trim().slice(0, 10));
                 }
               }}
-              placeholder="e.g. EMP005 or 9876543210"
+              placeholder="e.g. EMP005 or 7036670881"
               className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>

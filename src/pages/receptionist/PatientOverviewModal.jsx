@@ -183,7 +183,7 @@ export const PatientOverviewModal = ({ isOpen, onClose, patientId, onActionTrigg
 
             <div className="p-3 bg-white rounded-2xl border border-slate-200">
               <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Village / Mandal</span>
-              <span className="font-medium text-slate-800">{profile.village || profile.village_mandal || 'Hyderabad'}</span>
+              <span className="font-medium text-slate-800">{profile.village || profile.village_mandal || 'Karimnagar'}</span>
             </div>
 
             <div className="p-3 bg-white rounded-2xl border border-slate-200">

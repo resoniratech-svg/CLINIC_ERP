@@ -538,7 +538,7 @@ export const NewRegistrationPage = () => {
                     setFormData({ ...formData, mobile_number: text.replace(/\D/g, '').slice(0, 10) });
                   }}
                   onBlur={checkExistingMobile}
-                  placeholder="e.g. 9876543210"
+                  placeholder="e.g. 7036670881"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono font-bold"
                 />
                 {existingCheckLoading && (

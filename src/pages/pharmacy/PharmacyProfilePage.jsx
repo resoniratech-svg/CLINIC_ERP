@@ -332,7 +332,7 @@ export const PharmacyProfilePage = () => {
                     const text = e.clipboardData?.getData('text') || '';
                     setContactForm({ ...contactForm, mobile_number: text.replace(/\D/g, '').slice(0, 10) });
                   }}
-                  placeholder="e.g. 9876543210"
+                  placeholder="e.g. 7036670881"
                   className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:bg-white focus:outline-hidden"
                 />
               </div>

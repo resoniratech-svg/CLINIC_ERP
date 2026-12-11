@@ -696,7 +696,7 @@ export const ReceptionistAppointmentsPage = () => {
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                      <HighlightMatch text={p.mobile_number} query={query} /> • {p.village || p.village_mandal || 'Hyderabad'}
+                      <HighlightMatch text={p.mobile_number} query={query} /> • {p.village || p.village_mandal || 'Karimnagar'}
                     </div>
                   </div>
                 </div>

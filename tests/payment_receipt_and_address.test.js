@@ -59,12 +59,14 @@ describe('Payment Receipt Redesign & Clinic Address Single-Source-of-Truth Suite
     const proOverview = readSrc('src/pages/pro/PROPatientOverviewPage.jsx');
     const saPatients = readSrc('src/pages/patients/PatientsMonitoringPage.jsx');
 
+    const dispenseModal = readSrc('src/components/pharmacy/DispenseSheetModal.jsx');
     assert.ok(recModal.includes('PaymentReceiptTemplate'));
     assert.ok(recModal.includes('downloadReceiptPdfFile'));
     assert.ok(proModal.includes('PaymentReceiptTemplate'));
     assert.ok(proModal.includes('downloadReceiptPdfFile'));
     assert.ok(refundModal.includes('ClinicPrintHeader'));
-    assert.ok(rxPage.includes('ClinicPrintHeader'));
+    assert.ok(rxPage.includes('DispenseSheetModal'));
+    assert.ok(dispenseModal.includes('ClinicPrintHeader'));
     assert.ok(proPayments.includes('PROInvoiceModal'));
     assert.ok(proOverview.includes('selectedReceiptPaymentId'));
     assert.ok(saPatients.includes('PatientInvoiceReceiptModal'));

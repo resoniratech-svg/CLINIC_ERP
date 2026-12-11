@@ -3,7 +3,10 @@ import {
   CLINIC_INFO,
   PAYMENT_RECEIPT_TERMS,
   formatBranchHeader,
-  parsePhoneLinks
+  parsePhoneLinks,
+  sanitizeBranchAddress,
+  sanitizeBranchPhone,
+  sanitizeBranchEmail
 } from '../../config/clinicInfo';
 
 export function formatReceiptCurrency(val) {
@@ -87,9 +90,9 @@ export const PaymentReceiptTemplate = ({
   terms = PAYMENT_RECEIPT_TERMS
 }) => {
   const branchHeader = formatBranchHeader(branchName);
-  const resolvedAddress = safeText(branchAddress, CLINIC_INFO.fullAddress);
-  const resolvedPhone = safeText(branchPhone, CLINIC_INFO.phoneDisplay);
-  const resolvedEmail = safeText(branchEmail, CLINIC_INFO.email);
+  const resolvedAddress = sanitizeBranchAddress(branchAddress);
+  const resolvedPhone = sanitizeBranchPhone(branchPhone);
+  const resolvedEmail = sanitizeBranchEmail(branchEmail);
   const phoneLinks = parsePhoneLinks(resolvedPhone);
 
   const ageLabel = formatAgeLabel(age);
