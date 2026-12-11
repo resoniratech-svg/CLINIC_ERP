@@ -554,28 +554,30 @@ async function updateProfile(req, res) {
       }
     }
 
-    // 5c. Validate & prepare Branch Code update
+    // 5c. Validate & prepare Branch Code update (optional — allow clearing to null)
     const rawBranchCode = branch_code !== undefined ? branch_code : branchCode;
     let cleanBranchCode = activeBranch.branch_code;
-    if (rawBranchCode !== undefined && rawBranchCode !== null) {
-      cleanBranchCode = String(rawBranchCode).trim().toUpperCase();
-      if (!cleanBranchCode) {
-        return res.status(400).json(formatResponse(false, null, 'Branch Code is required'));
-      }
-      if (cleanBranchCode.length < 2 || cleanBranchCode.length > 30) {
-        return res.status(400).json(formatResponse(false, null, 'Branch Code must be between 2 and 30 characters'));
-      }
-      if (!/^[a-zA-Z0-9_.-]+$/.test(cleanBranchCode)) {
-        return res.status(400).json(formatResponse(false, null, 'Branch Code can only contain alphanumeric characters, hyphens, underscores, and dots'));
-      }
+    if (rawBranchCode !== undefined) {
+      const trimmedBranchCode = rawBranchCode === null ? '' : String(rawBranchCode).trim().toUpperCase();
+      if (!trimmedBranchCode) {
+        cleanBranchCode = null;
+      } else {
+        if (trimmedBranchCode.length < 2 || trimmedBranchCode.length > 30) {
+          return res.status(400).json(formatResponse(false, null, 'Branch Code must be between 2 and 30 characters'));
+        }
+        if (!/^[a-zA-Z0-9_.-]+$/.test(trimmedBranchCode)) {
+          return res.status(400).json(formatResponse(false, null, 'Branch Code can only contain alphanumeric characters, hyphens, underscores, and dots'));
+        }
 
-      // Check uniqueness of branch_code against other active branches
-      const dupCodeCheck = await db.query(
-        `SELECT branch_id FROM branches WHERE LOWER(TRIM(branch_code)) = LOWER(TRIM($1)) AND branch_id != $2 AND status != 'deleted'`,
-        [cleanBranchCode, targetBranchId]
-      );
-      if (dupCodeCheck.rows.length > 0) {
-        return res.status(400).json(formatResponse(false, null, `Branch code "${cleanBranchCode}" already exists. Please choose a different branch code.`));
+        // Check uniqueness of branch_code against other active branches
+        const dupCodeCheck = await db.query(
+          `SELECT branch_id FROM branches WHERE LOWER(TRIM(branch_code)) = LOWER(TRIM($1)) AND branch_id != $2 AND status != 'deleted'`,
+          [trimmedBranchCode, targetBranchId]
+        );
+        if (dupCodeCheck.rows.length > 0) {
+          return res.status(400).json(formatResponse(false, null, `Branch code "${trimmedBranchCode}" already exists. Please choose a different branch code.`));
+        }
+        cleanBranchCode = trimmedBranchCode;
       }
     }
 

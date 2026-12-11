@@ -2,11 +2,20 @@ const db = require('../db');
 const bcrypt = require('bcryptjs');
 const { formatResponse, isValidMobile, escapeLike } = require('../utils/helpers');
 
+function cleanOptionalString(val) {
+  if (val === undefined || val === null) return null;
+  const trimmed = String(val).trim();
+  return trimmed || null;
+}
+
 async function getUsers(req, res) {
   try {
     const { role, status, search } = req.query;
     let query = `
       SELECT u.user_id, u.employee_id, u.full_name, u.mobile_number, u.email, u.gender,
+             u.qualification, u.permanent_address, u.current_address,
+             u.responsible_person_name, u.responsible_person_number, u.responsible_person_relation,
+             u.responsible_person_occupation, u.father_occupation, u.mother_occupation,
              u.username, u.department, u.designation, u.role, u.status, u.last_login_at, u.created_at,
              CASE
                WHEN u.role = 'receptionist' THEN (
@@ -71,6 +80,9 @@ async function getUserById(req, res) {
     const userId = parseInt(req.params.id);
     const userRes = await db.query(
       `SELECT user_id, employee_id, full_name, mobile_number, email, gender, date_of_joining,
+              qualification, permanent_address, current_address,
+              responsible_person_name, responsible_person_number, responsible_person_relation,
+              responsible_person_occupation, father_occupation, mother_occupation,
               username, department, designation, reporting_manager_id, branch_id, role, status, must_change_password, last_login_at, created_at
        FROM users WHERE user_id = $1 AND status::text != 'deleted'`,
       [userId]
@@ -116,6 +128,9 @@ async function createUser(req, res) {
 
     const {
       employee_id, full_name, mobile_number, email, gender, date_of_joining,
+      qualification, permanent_address, current_address,
+      responsible_person_name, responsible_person_number, responsible_person_relation,
+      responsible_person_occupation, father_occupation, mother_occupation,
       username, password, department, designation, reporting_manager_id, role, status
     } = req.body;
 
@@ -129,19 +144,33 @@ async function createUser(req, res) {
       return res.status(400).json(formatResponse(false, null, 'Mobile number must be exactly 10 digits'));
     }
 
+    const cleanResponsibleNumber = cleanOptionalString(responsible_person_number);
+    if (cleanResponsibleNumber && !isValidMobile(cleanResponsibleNumber)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, 'Responsible person number must be exactly 10 digits'));
+    }
+
     const passHash = await bcrypt.hash(password, 10);
     const branchId = req.body.branch_id || req.user.branch_id || 1;
     const cleanRole = role.trim();
+    const docBodyQualification = cleanOptionalString(req.body.doctor_details?.qualification);
+    const cleanQualification = cleanOptionalString(qualification) || docBodyQualification;
 
     const userRes = await client.query(`
       INSERT INTO users (
         employee_id, full_name, mobile_number, email, gender, date_of_joining,
+        qualification, permanent_address, current_address,
+        responsible_person_name, responsible_person_number, responsible_person_relation,
+        responsible_person_occupation, father_occupation, mother_occupation,
         username, password_hash, department, designation, reporting_manager_id,
         branch_id, role, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
       RETURNING user_id, employee_id, full_name, username, role, status
     `, [
       employee_id, full_name, mobile_number, email || null, gender || null, date_of_joining || null,
+      cleanQualification, cleanOptionalString(permanent_address), cleanOptionalString(current_address),
+      cleanOptionalString(responsible_person_name), cleanResponsibleNumber, cleanOptionalString(responsible_person_relation),
+      cleanOptionalString(responsible_person_occupation), cleanOptionalString(father_occupation), cleanOptionalString(mother_occupation),
       username, passHash, department || null, designation || null, reporting_manager_id || null,
       branchId, cleanRole, status || 'active'
     ]);
@@ -181,7 +210,7 @@ async function createUser(req, res) {
           new_consultation_fee, renewal_consultation_fee, followup_consultation_fee, branch_id, status
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
       `, [
-        userId, docCode, d.qualification || null, d.specialization || null, d.medical_registration_number || null,
+        userId, docCode, cleanQualification, d.specialization || null, d.medical_registration_number || null,
         d.experience_years || 0, d.working_days || 'Mon,Tue,Wed,Thu,Fri', d.start_time || '09:00', d.end_time || '17:00',
         d.slot_duration_minutes || 15, d.new_consultation_fee || 500, d.renewal_consultation_fee || 300,
         d.followup_consultation_fee || 200, branchId, status || 'active'
@@ -277,12 +306,25 @@ async function createUser(req, res) {
 async function updateUser(req, res) {
   try {
     const userId = parseInt(req.params.id);
-    const { full_name, mobile_number, email, gender, department, designation, reporting_manager_id, status } = req.body;
+    const {
+      full_name, mobile_number, email, gender,
+      qualification, permanent_address, current_address,
+      responsible_person_name, responsible_person_number, responsible_person_relation,
+      responsible_person_occupation, father_occupation, mother_occupation,
+      department, designation, reporting_manager_id, status
+    } = req.body;
 
     if (mobile_number !== undefined && mobile_number !== null && String(mobile_number).trim() !== '') {
       if (!isValidMobile(mobile_number)) {
         return res.status(400).json(formatResponse(false, null, 'Mobile number must be exactly 10 digits'));
       }
+    }
+
+    const cleanResponsibleNumber = responsible_person_number !== undefined
+      ? cleanOptionalString(responsible_person_number)
+      : undefined;
+    if (cleanResponsibleNumber && !isValidMobile(cleanResponsibleNumber)) {
+      return res.status(400).json(formatResponse(false, null, 'Responsible person number must be exactly 10 digits'));
     }
 
     const oldUserRes = await db.query(`SELECT * FROM users WHERE user_id = $1`, [userId]);
@@ -291,19 +333,48 @@ async function updateUser(req, res) {
     }
     const oldUser = oldUserRes.rows[0];
 
+    const nextQualification = qualification !== undefined ? cleanOptionalString(qualification) : oldUser.qualification;
+    const nextPermanentAddress = permanent_address !== undefined ? cleanOptionalString(permanent_address) : oldUser.permanent_address;
+    const nextCurrentAddress = current_address !== undefined ? cleanOptionalString(current_address) : oldUser.current_address;
+    const nextResponsibleName = responsible_person_name !== undefined ? cleanOptionalString(responsible_person_name) : oldUser.responsible_person_name;
+    const nextResponsibleNumber = cleanResponsibleNumber !== undefined ? cleanResponsibleNumber : oldUser.responsible_person_number;
+    const nextResponsibleRelation = responsible_person_relation !== undefined ? cleanOptionalString(responsible_person_relation) : oldUser.responsible_person_relation;
+    const nextResponsibleOccupation = responsible_person_occupation !== undefined ? cleanOptionalString(responsible_person_occupation) : oldUser.responsible_person_occupation;
+    const nextFatherOccupation = father_occupation !== undefined ? cleanOptionalString(father_occupation) : oldUser.father_occupation;
+    const nextMotherOccupation = mother_occupation !== undefined ? cleanOptionalString(mother_occupation) : oldUser.mother_occupation;
+
     await db.query(`
       UPDATE users SET
         full_name = COALESCE($1, full_name),
         mobile_number = COALESCE($2, mobile_number),
         email = COALESCE($3, email),
         gender = COALESCE($4, gender),
-        department = COALESCE($5, department),
-        designation = COALESCE($6, designation),
-        reporting_manager_id = COALESCE($7, reporting_manager_id),
-        status = COALESCE($8, status),
+        qualification = $5,
+        permanent_address = $6,
+        current_address = $7,
+        responsible_person_name = $8,
+        responsible_person_number = $9,
+        responsible_person_relation = $10,
+        responsible_person_occupation = $11,
+        father_occupation = $12,
+        mother_occupation = $13,
+        department = COALESCE($14, department),
+        designation = COALESCE($15, designation),
+        reporting_manager_id = COALESCE($16, reporting_manager_id),
+        status = COALESCE($17, status),
         updated_at = now()
-      WHERE user_id = $9
-    `, [full_name, mobile_number, email, gender, department, designation, reporting_manager_id, status, userId]);
+      WHERE user_id = $18
+    `, [
+      full_name, mobile_number, email, gender,
+      nextQualification, nextPermanentAddress, nextCurrentAddress,
+      nextResponsibleName, nextResponsibleNumber, nextResponsibleRelation,
+      nextResponsibleOccupation, nextFatherOccupation, nextMotherOccupation,
+      department, designation, reporting_manager_id, status, userId
+    ]);
+
+    if (oldUser.role === 'doctor' && qualification !== undefined) {
+      await db.query(`UPDATE doctors SET qualification = $1, updated_at = now() WHERE user_id = $2`, [nextQualification, userId]);
+    }
 
     if (status) {
       if (oldUser.role === 'doctor') {

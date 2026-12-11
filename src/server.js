@@ -13,11 +13,21 @@ async function bootstrap() {
     await db.query("ALTER TABLE outbound_leads ADD COLUMN IF NOT EXISTS problem TEXT");
     await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS village_id INTEGER");
     await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS mandal_id INTEGER");
+    await db.query("ALTER TABLE branches ALTER COLUMN branch_code DROP NOT NULL");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_required BOOLEAN NOT NULL DEFAULT false");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_hash VARCHAR(255)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_expires_at TIMESTAMP WITH TIME ZONE");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_used_at TIMESTAMP WITH TIME ZONE");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS qualification VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS permanent_address TEXT");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS current_address TEXT");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_name VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_number VARCHAR(15)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_relation VARCHAR(50)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_occupation VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS father_occupation VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS mother_occupation VARCHAR(150)");
 
     // Ensure prescription_dispense_slips & bill_items.rx_item_id exist cleanly on boot
     await db.query(`
