@@ -311,7 +311,7 @@ async function seed() {
   // Default Patient (ID 1)
   await db.query(`
     INSERT INTO patients (patient_id, full_name, mobile_number, age, gender, address, branch_id)
-    VALUES (1, 'Default Patient', '9999999901', 30, 'male', 'Hyderabad', 1)
+    VALUES (1, 'Default Patient', '9999999901', 30, 'male', 'Karimnagar', 1)
     ON CONFLICT (patient_id) DO NOTHING;
   `);
 

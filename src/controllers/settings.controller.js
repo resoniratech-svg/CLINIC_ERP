@@ -1,6 +1,7 @@
 const db = require('../db');
 const jwt = require('jsonwebtoken');
 const { formatResponse, isValidMobile } = require('../utils/helpers');
+const { CLINIC_INFO, isPlaceholderAddress, isPlaceholderPhone } = require('../config/clinicInfo');
 
 async function getPermissionsMatrix(req, res) {
   try {
@@ -37,13 +38,63 @@ async function updatePermissionsMatrix(req, res) {
 async function getHospitalSettings(req, res) {
   try {
     const result = await db.query(`SELECT * FROM hospital_settings`);
-    const settingsMap = {};
-    result.rows.forEach(r => { settingsMap[r.setting_key] = r.setting_value; });
+    const settingsMap = {
+      hospital_name: CLINIC_INFO.brandName,
+      hospital_display_name: CLINIC_INFO.receiptClinicTitle,
+      clinic_city_header: CLINIC_INFO.defaultBranchCity,
+      hospital_address: CLINIC_INFO.fullAddress,
+      hospital_phone: CLINIC_INFO.phoneDisplay,
+      hospital_email: CLINIC_INFO.email
+    };
+    result.rows.forEach((r) => {
+      settingsMap[r.setting_key] = r.setting_value;
+    });
+    if (isPlaceholderAddress(settingsMap.hospital_address)) {
+      settingsMap.hospital_address = CLINIC_INFO.fullAddress;
+    }
+    if (isPlaceholderPhone(settingsMap.hospital_phone)) {
+      settingsMap.hospital_phone = CLINIC_INFO.phoneDisplay;
+    }
+    if (!settingsMap.hospital_email || /^admin@hospital\.com$/i.test(String(settingsMap.hospital_email).trim())) {
+      settingsMap.hospital_email = CLINIC_INFO.email;
+    }
     return res.json(formatResponse(true, settingsMap, 'Hospital settings retrieved successfully'));
   } catch (err) {
     console.error('getHospitalSettings error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
   }
+}
+
+async function syncPrimaryBranchContact(updatedMap = {}) {
+  const addr = updatedMap.hospital_address;
+  const phone = updatedMap.hospital_phone;
+  const email = updatedMap.hospital_email;
+  if (!addr && !phone && !email) return;
+
+  const setClauses = [];
+  const params = [];
+  if (addr !== undefined && String(addr).trim()) {
+    params.push(String(addr).trim());
+    setClauses.push(`address = $${params.length}`);
+  }
+  if (phone !== undefined && String(phone).trim()) {
+    params.push(String(phone).trim());
+    setClauses.push(`phone_number = $${params.length}`);
+  }
+  if (email !== undefined && String(email).trim()) {
+    params.push(String(email).trim());
+    setClauses.push(`email = $${params.length}`);
+  }
+  if (setClauses.length === 0) return;
+
+  await db.query(
+    `UPDATE branches
+     SET ${setClauses.join(', ')}, updated_at = NOW()
+     WHERE branch_id = 1
+        OR UPPER(COALESCE(branch_code, '')) IN ('KRM001', 'KNR001')
+        OR LOWER(COALESCE(branch_name, '')) LIKE '%karimnagar%'`,
+    params
+  );
 }
 
 async function updateHospitalSettings(req, res) {
@@ -56,6 +107,10 @@ async function updateHospitalSettings(req, res) {
         ON CONFLICT (setting_key) DO UPDATE SET setting_value = $2, updated_at = now()
         RETURNING *
       `, [setting_key, setting_value || '']);
+
+      if (['hospital_address', 'hospital_phone', 'hospital_email'].includes(setting_key)) {
+        await syncPrimaryBranchContact({ [setting_key]: setting_value });
+      }
 
       res.locals.auditEntry = { module: 'Hospital Settings', action: 'Update Setting', recordId: result.rows[0].id, newValue: result.rows[0] };
       return res.json(formatResponse(true, result.rows[0], 'Hospital setting updated successfully'));
@@ -78,6 +133,8 @@ async function updateHospitalSettings(req, res) {
           updatedRows.push(result.rows[0]);
         }
       }
+
+      await syncPrimaryBranchContact(req.body);
 
       res.locals.auditEntry = { module: 'Hospital Settings', action: 'Bulk Update Settings', recordId: 1, newValue: req.body };
       return res.json(formatResponse(true, updatedRows, 'Hospital settings updated successfully'));

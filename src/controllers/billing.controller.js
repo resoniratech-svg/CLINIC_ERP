@@ -1,6 +1,6 @@
 const db = require('../db');
 const { formatResponse } = require('../utils/helpers');
-const { CLINIC_INFO } = require('../config/clinicInfo');
+const { CLINIC_INFO, sanitizeBranchContact } = require('../config/clinicInfo');
 const { buildPaymentReceiptPdfBuffer } = require('../utils/paymentReceiptPdf');
 
 async function getConsultationFees(req, res) {
@@ -439,9 +439,7 @@ async function downloadReceiptPdf(req, res) {
           patient_gender: pt.gender,
           resolved_branch_id: pt.branch_id || 1,
           branch_name: pt.branch_name || CLINIC_INFO.defaultBranchName,
-          branch_address: pt.branch_address || CLINIC_INFO.fullAddress,
-          branch_phone: pt.branch_phone || CLINIC_INFO.phoneDisplay,
-          branch_email: pt.branch_email || CLINIC_INFO.email,
+          ...sanitizeBranchContact(pt),
           created_by_name: req.user.full_name || req.user.username,
           payments_override: [{ payment_method: 'cash', amount: fee, payment_date: apptRes.rows[0]?.created_at || new Date(), received_by_name: req.user.full_name || req.user.username }]
         };
@@ -523,12 +521,19 @@ async function downloadReceiptPdf(req, res) {
       year: 'numeric'
     });
 
+    const hsRes = await db.query(
+      `SELECT setting_key, setting_value FROM hospital_settings WHERE setting_key IN ('hospital_address', 'hospital_phone', 'hospital_email')`
+    );
+    const settingsOverride = {};
+    hsRes.rows.forEach((r) => { settingsOverride[r.setting_key] = r.setting_value; });
+    const sanitizedPdfContact = sanitizeBranchContact(billRow, settingsOverride);
+
     const isConsult = String(billRow.bill_type || '').toLowerCase() === 'consultation';
     const pdfBuffer = await buildPaymentReceiptPdfBuffer({
-      branchName: billRow.branch_name || CLINIC_INFO.defaultBranchName,
-      branchAddress: billRow.branch_address || CLINIC_INFO.fullAddress,
-      branchPhone: billRow.branch_phone || CLINIC_INFO.phoneDisplay,
-      branchEmail: billRow.branch_email || CLINIC_INFO.email,
+      branchName: billRow.branch_name || sanitizedPdfContact.branch_name,
+      branchAddress: sanitizedPdfContact.branch_address,
+      branchPhone: sanitizedPdfContact.branch_phone,
+      branchEmail: sanitizedPdfContact.branch_email,
       receiptNumber,
       dateFormatted,
       patientName: billRow.patient_name,

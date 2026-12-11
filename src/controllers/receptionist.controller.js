@@ -2,6 +2,7 @@ const db = require('../db');
 const { formatResponse, escapeLike } = require('../utils/helpers');
 const { resolveOrCreateLocation, ensurePatientLocationColumns } = require('../utils/locationResolver');
 const { validateDoctorAvailability, generateDoctorSlots } = require('../utils/doctorScheduleHelper');
+const { sanitizeBranchContact } = require('../config/clinicInfo');
 
 // Helper to generate padded sequential code (collision-proof)
 async function generateId(prefix, tableName, client = null) {
@@ -2571,7 +2572,7 @@ async function getPatientInvoices(req, res) {
     // Fetch patient info
     const ptRes = await db.query(`
       SELECT p.*,
-             COALESCE(p.village, p.mandal, 'Hyderabad') as location
+             COALESCE(p.village, p.mandal, 'Karimnagar') as location
       FROM patients p
       WHERE p.patient_id = $1
     `, [patientId]);
@@ -2721,13 +2722,24 @@ async function getPatientInvoices(req, res) {
         b.bill_id DESC
     `, [patientId, targetInvoiceParam, patient.branch_id || 1]);
 
-    let invoices = billsRes.rows;
+    // Read hospital_settings overrides so Receipt headers stay synced with Hospital Settings
+    const hsRes = await db.query(
+      `SELECT setting_key, setting_value FROM hospital_settings WHERE setting_key IN ('hospital_address', 'hospital_phone', 'hospital_email')`
+    );
+    const settingsOverride = {};
+    hsRes.rows.forEach((r) => { settingsOverride[r.setting_key] = r.setting_value; });
+
+    let invoices = billsRes.rows.map((inv) => ({
+      ...inv,
+      ...sanitizeBranchContact(inv, settingsOverride)
+    }));
     if (invoices.length === 0) {
       const brRes = await db.query(
         `SELECT branch_name, branch_code, address as branch_address, phone_number as branch_phone, email as branch_email FROM branches WHERE branch_id = $1 LIMIT 1`,
         [patient.branch_id || req.user.branch_id || 1]
       );
       const br = brRes.rows[0] || {};
+      const brContact = sanitizeBranchContact(br, settingsOverride);
       const apptRes = await db.query(`
         SELECT a.appointment_id,
                TO_CHAR(a.appointment_date, 'YYYY-MM-DD') as appointment_date,
@@ -2759,11 +2771,11 @@ async function getPatientInvoices(req, res) {
           created_at: appt.created_at || new Date(),
           doctor_name: appt.doctor_name,
           specialization: appt.specialization,
-          branch_name: br.branch_name || 'Karimnagar Main Branch',
+          branch_name: brContact.branch_name,
           branch_code: br.branch_code || 'KRM001',
-          branch_address: br.branch_address || null,
-          branch_phone: br.branch_phone || null,
-          branch_email: br.branch_email || null,
+          branch_address: brContact.branch_address,
+          branch_phone: brContact.branch_phone,
+          branch_email: brContact.branch_email,
           cashier_name: req.user.full_name || req.user.username,
           cashier_employee_id: req.user.employee_id || 'REC_OPD',
           payment_method: 'cash',

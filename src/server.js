@@ -19,7 +19,32 @@ async function bootstrap() {
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_expires_at TIMESTAMP WITH TIME ZONE");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password_used_at TIMESTAMP WITH TIME ZONE");
 
-    // treatment_plans billing columns — required by PRO billing integration and patient overview queries
+    // Ensure prescription_dispense_slips & bill_items.rx_item_id exist cleanly on boot
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS prescription_dispense_slips (
+        id SERIAL PRIMARY KEY,
+        prescription_id INTEGER NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+        branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(branch_id),
+        round_number INTEGER NOT NULL DEFAULT 1,
+        slip_number VARCHAR(60) NOT NULL,
+        dispensed_by INTEGER REFERENCES users(user_id),
+        dispensed_by_name VARCHAR(150),
+        dispensed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        pharmacy_status_after VARCHAR(40),
+        payment_status_snapshot VARCHAR(40),
+        paid_amount_snapshot NUMERIC(12,2),
+        due_amount_snapshot NUMERIC(12,2),
+        items_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+        print_count INTEGER NOT NULL DEFAULT 0,
+        first_printed_at TIMESTAMPTZ,
+        last_printed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `);
+    await db.query("CREATE INDEX IF NOT EXISTS idx_dispense_slips_rx ON prescription_dispense_slips(prescription_id, round_number)");
+    await db.query("ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS rx_item_id INTEGER REFERENCES prescription_items(id) ON DELETE SET NULL");
+
+    // Ensure treatment_plans billing columns — required by PRO billing integration and patient overview queries
     await db.query("ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS billing_status VARCHAR(30) NOT NULL DEFAULT 'awaiting_billing'");
     await db.query("ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS billed_in_bill_id INTEGER REFERENCES bills(bill_id) ON DELETE SET NULL");
     // Ensure bills.appointment_id column exists (also in patient_appointment_reassignment_schema migration)

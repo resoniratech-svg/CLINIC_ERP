@@ -77,8 +77,15 @@ CREATE TABLE IF NOT EXISTS branches (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-INSERT INTO branches (branch_name, branch_code, address, phone_number, status)
-VALUES ('Hyderabad Main Branch', 'HYD001', 'Hyderabad, Telangana', '9876543210', 'active')
+INSERT INTO branches (branch_name, branch_code, address, phone_number, email, status)
+VALUES (
+    'Karimnagar Main Branch',
+    'KRM001',
+    '# 6-6-576, Near Mancherial Chowrastha, Near Civil Hospital, Opp. Vasudeva Hospital, Karimnagar, Telangana - 505 001.',
+    '+91 70366 70881 / 70366 70887',
+    'doctor@wecarehomeopathy.com',
+    'active'
+)
 ON CONFLICT (branch_code) DO NOTHING;
 
 -- 2. USERS

@@ -1,6 +1,7 @@
 const db = require('../db');
 const { formatResponse, escapeLike } = require('../utils/helpers');
 const { toPaise, fromPaise, roundMoney, safeAdd, safeSubtract, safeMultiply, formatCurrency } = require('../utils/moneyUtils');
+const { sanitizeBranchContact } = require('../config/clinicInfo');
 
 // Helper: Format Date cleanly to YYYY-MM-DD without UTC timezone shift
 function formatDateString(d) {
@@ -11,6 +12,364 @@ function formatDateString(d) {
   const month = String(dateObj.getMonth() + 1).padStart(2, '0');
   const day = String(dateObj.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+// Helper: Resolve patient visits (appointments) and build current-visit vs previous-visits scope
+async function buildPatientVisitScope(patientId, requestedAppointmentId = null) {
+  const colCheck = await db.query(`
+    SELECT
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'treatment_plans' AND column_name = 'billing_status')    AS has_billing_status,
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'treatment_plans' AND column_name = 'billed_in_bill_id') AS has_billed_in_bill_id,
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'bill_items'      AND column_name = 'treatment_plan_id')  AS has_treatment_plan_id,
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'bill_items'      AND column_name = 'rx_item_id')         AS has_rx_item_id
+  `);
+  const flags = colCheck.rows[0] || {};
+
+  const allApptsRes = await db.query(`
+    SELECT a.appointment_id, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time,
+           a.appointment_type, a.status, a.status as appointment_status, a.created_at,
+           u.full_name as doctor_name, d.specialization as doctor_specialization
+    FROM appointments a
+    LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
+    LEFT JOIN users u ON d.user_id = u.user_id
+    WHERE a.patient_id = $1
+    ORDER BY
+      CASE
+        WHEN a.status IN ('doctor_completed', 'pro_pending') THEN 1
+        WHEN a.status = 'pro_completed' THEN 2
+        WHEN a.status = 'completed' THEN 3
+        ELSE 4
+      END ASC,
+      a.appointment_id DESC
+  `, [patientId]);
+
+  const allAppts = allApptsRes.rows;
+  let activeAppt = allAppts[0] || null;
+  if (requestedAppointmentId) {
+    const matchedAppt = allAppts.find(a => Number(a.appointment_id) === Number(requestedAppointmentId));
+    if (matchedAppt) activeAppt = matchedAppt;
+  }
+  const activeApptId = activeAppt ? activeAppt.appointment_id : null;
+
+  const allConsultsRes = await db.query(`
+    SELECT c.consultation_id, c.appointment_id, c.doctor_id, u.full_name as doctor_name,
+           d.specialization as doctor_specialization,
+           c.chief_complaint, c.symptoms, c.general_examination, c.physical_examination,
+           c.primary_diagnosis_text, c.secondary_diagnosis_text,
+           c.diagnosis_description, c.investigations, c.followup_recommended,
+           c.followup_recommended_date, c.followup_instructions, c.pro_required,
+           c.pro_reason, c.pro_instructions, c.status, c.status as consultation_status, c.created_at
+    FROM consultations c
+    LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
+    LEFT JOIN users u ON d.user_id = u.user_id
+    WHERE c.patient_id = $1
+    ORDER BY c.consultation_id DESC
+  `, [patientId]);
+  const allConsults = allConsultsRes.rows;
+
+  const activeBillsItemFilter = `AND COALESCE(b.status::text, '') NOT IN ('refunded', 'cancelled')`;
+  const rxItemBillingSub = flags.has_rx_item_id
+    ? `,
+      COALESCE((
+        SELECT bi.bill_id FROM bill_items bi
+        JOIN bills b ON bi.bill_id = b.bill_id
+        WHERE bi.rx_item_id = pi.id ${activeBillsItemFilter}
+        ORDER BY bi.id DESC LIMIT 1
+      ), NULL) as billed_in_bill_id,
+      COALESCE((
+        SELECT b.bill_number FROM bill_items bi
+        JOIN bills b ON bi.bill_id = b.bill_id
+        WHERE bi.rx_item_id = pi.id ${activeBillsItemFilter}
+        ORDER BY bi.id DESC LIMIT 1
+      ), NULL) as billed_in_bill_number`
+    : `, NULL::int as billed_in_bill_id, NULL::text as billed_in_bill_number`;
+
+  const allPrescRes = await db.query(`
+    SELECT p.id as prescription_id, p.appointment_id, p.consultation_id, p.created_at,
+           p.pharmacy_status, p.package_id, u.full_name as doctor_name,
+           COALESCE(
+             json_agg(
+               json_build_object(
+                 'id', pi.id,
+                 'prescription_id', pi.prescription_id,
+                 'medicine_id', pi.medicine_id,
+                 'medicine_name', mm.medicine_name,
+                 'generic_name', mm.generic_name,
+                 'potency', mm.strength,
+                 'dosage', pi.dosage,
+                 'frequency', pi.frequency,
+                 'route', pi.route,
+                 'duration_days', pi.duration_days,
+                 'quantity', pi.quantity,
+                 'timing', pi.timing,
+                 'food_instruction', pi.food_instruction,
+                 'special_instructions', pi.special_instructions,
+                 'dispensed', pi.dispensed,
+                 'dispensed_at', pi.dispensed_at,
+                 'dispensed_by', pi.dispensed_by,
+                 'dispense_status', pi.dispense_status,
+                 'dispensed_quantity', pi.dispensed_quantity,
+                 'hold_reason', pi.hold_reason${flags.has_rx_item_id ? `,
+                 'billed_in_bill_id', (
+                   SELECT bi.bill_id FROM bill_items bi JOIN bills b ON bi.bill_id = b.bill_id
+                   WHERE bi.rx_item_id = pi.id AND COALESCE(b.status::text, '') NOT IN ('refunded', 'cancelled')
+                   ORDER BY bi.id DESC LIMIT 1
+                 ),
+                 'billed_in_bill_number', (
+                   SELECT b.bill_number FROM bill_items bi JOIN bills b ON bi.bill_id = b.bill_id
+                   WHERE bi.rx_item_id = pi.id AND COALESCE(b.status::text, '') NOT IN ('refunded', 'cancelled')
+                   ORDER BY bi.id DESC LIMIT 1
+                 )` : ''}
+               ) ORDER BY pi.id ASC
+             ) FILTER (WHERE pi.id IS NOT NULL), '[]'::json
+           ) as items
+    FROM prescriptions p
+    LEFT JOIN doctors d ON p.doctor_id = d.doctor_id
+    LEFT JOIN users u ON d.user_id = u.user_id
+    LEFT JOIN prescription_items pi ON p.id = pi.prescription_id
+    LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
+    WHERE p.patient_id = $1
+    GROUP BY p.id, u.full_name
+    ORDER BY p.id DESC
+  `, [patientId]);
+
+  const allPrescs = allPrescRes.rows.map(pr => ({
+    ...pr,
+    items: (Array.isArray(pr.items) ? pr.items : []).map(it => ({
+      ...it,
+      is_billed: Boolean(it.billed_in_bill_id)
+    }))
+  }));
+
+  const tpExtra = [
+    flags.has_billing_status ? 'tp.billing_status' : `'awaiting_billing' AS billing_status`,
+    flags.has_billed_in_bill_id ? 'tp.billed_in_bill_id' : `NULL::int AS billed_in_bill_id`
+  ].join(', ');
+  const tpRes = await db.query(`
+    SELECT tp.*, ${tpExtra},
+           c.appointment_id as consult_appointment_id,
+           a.appointment_date as visit_date,
+           u.full_name as doctor_name,
+           b.bill_number as billed_in_bill_number
+    FROM treatment_plans tp
+    LEFT JOIN consultations c ON tp.consultation_id = c.consultation_id
+    LEFT JOIN appointments a ON c.appointment_id = a.appointment_id
+    LEFT JOIN doctors d ON tp.doctor_id = d.doctor_id
+    LEFT JOIN users u ON d.user_id = u.user_id
+    LEFT JOIN bills b ON ${flags.has_billed_in_bill_id ? 'tp.billed_in_bill_id = b.bill_id' : 'false'}
+    WHERE tp.patient_id = $1
+    ORDER BY tp.treatment_id DESC
+  `, [patientId]);
+  const allTreatmentPlans = tpRes.rows.map(tp => ({
+    ...tp,
+    appointment_id: tp.consult_appointment_id || null,
+    is_billed: tp.billing_status === 'billed' || Boolean(tp.billed_in_bill_id)
+  }));
+
+  const billsRes = await db.query(`
+    SELECT b.*,
+           GREATEST(0, COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = b.bill_id AND status = 'success'), 0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = b.bill_id), 0)) as paid_amount,
+           COALESCE((SELECT due_amount FROM due_patients WHERE bill_id = b.bill_id AND COALESCE(status, '') != 'paid' ORDER BY id DESC LIMIT 1), NULL) as open_due_amount,
+           CASE
+             WHEN b.status = 'refunded' THEN 'refunded'
+             WHEN b.status = 'cancelled' THEN 'cancelled'
+             WHEN (COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = b.bill_id AND status = 'success'), 0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = b.bill_id), 0)) >= b.final_amount THEN 'paid'
+             WHEN (COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = b.bill_id AND status = 'success'), 0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = b.bill_id), 0)) > 0 THEN 'partial'
+             ELSE 'unpaid'
+           END as payment_status,
+           u.full_name as created_by_name,
+           u.role as created_by_role,
+           COALESCE(
+             (SELECT json_agg(json_build_object(
+               'id', bi.id,
+               'charge_type', bi.charge_type,
+               'description', bi.description,
+               'amount', bi.amount
+               ${flags.has_treatment_plan_id ? ", 'treatment_plan_id', bi.treatment_plan_id" : ''}
+               ${flags.has_rx_item_id ? ", 'rx_item_id', bi.rx_item_id" : ''}
+             )) FROM bill_items bi WHERE bi.bill_id = b.bill_id),
+             '[]'::json
+           ) as bill_items
+    FROM bills b
+    LEFT JOIN users u ON b.created_by = u.user_id
+    WHERE b.patient_id = $1
+    ORDER BY b.bill_id DESC
+  `, [patientId]);
+  const allBills = billsRes.rows.map(b => {
+    const finalAmt = parseFloat(b.final_amount || 0);
+    const paidAmt = parseFloat(b.paid_amount || 0);
+    const dueAmt = Math.max(0, roundMoney(finalAmt - paidAmt));
+    return { ...b, due_amount: dueAmt };
+  });
+
+  const packagesRes = await db.query(`
+    SELECT pk.*,
+           (SELECT b.bill_id FROM bills b WHERE b.package_id = pk.package_id AND COALESCE(b.status::text, '') NOT IN ('cancelled', 'refunded') ORDER BY b.bill_id DESC LIMIT 1) as invoice_id,
+           (SELECT b.bill_number FROM bills b WHERE b.package_id = pk.package_id AND COALESCE(b.status::text, '') NOT IN ('cancelled', 'refunded') ORDER BY b.bill_id DESC LIMIT 1) as invoice_number
+    FROM packages pk
+    WHERE pk.patient_id = $1
+    ORDER BY pk.package_id DESC
+  `, [patientId]);
+  const billById = new Map(allBills.map(b => [Number(b.bill_id), b]));
+  const allPackages = packagesRes.rows.map(pk => {
+    const invBill = pk.invoice_id ? billById.get(Number(pk.invoice_id)) : null;
+    const paidAmt = invBill ? parseFloat(invBill.paid_amount || 0) : 0;
+    const finalAmt = invBill ? parseFloat(invBill.final_amount || 0) : parseFloat(pk.final_amount || pk.package_amount || 0);
+    const dueAmt = invBill ? Math.max(0, roundMoney(finalAmt - paidAmt)) : finalAmt;
+    const billingStatus = pk.invoice_id ? (invBill?.payment_status === 'paid' ? 'paid' : paidAmt > 0 ? 'partially_paid' : 'invoiced') : (pk.payment_status && pk.payment_status !== 'unpaid' ? pk.payment_status : 'unbilled');
+    return {
+      ...pk,
+      billing_status: billingStatus,
+      already_billed: Boolean(pk.invoice_id) || ['paid', 'partially_paid', 'invoiced'].includes(String(pk.payment_status || '').toLowerCase()),
+      paid_amount: paidAmt,
+      due_amount: dueAmt
+    };
+  });
+
+  // Sort appointments chronologically for fallback attribution of legacy unlinked records
+  const apptsChrono = [...allAppts].sort((a, b) => Number(a.appointment_id) - Number(b.appointment_id));
+  const consultByApptId = new Map();
+  const apptIdByConsultId = new Map();
+  allConsults.forEach(c => {
+    if (c.appointment_id) {
+      apptIdByConsultId.set(Number(c.consultation_id), Number(c.appointment_id));
+      if (!consultByApptId.has(Number(c.appointment_id))) consultByApptId.set(Number(c.appointment_id), c);
+    }
+  });
+
+  const resolveRecordVisitId = (record) => {
+    if (record.appointment_id) return Number(record.appointment_id);
+    if (record.consultation_id && apptIdByConsultId.has(Number(record.consultation_id))) {
+      return apptIdByConsultId.get(Number(record.consultation_id));
+    }
+    if (Array.isArray(record.bill_items)) {
+      for (const bi of record.bill_items) {
+        if (bi.treatment_plan_id) {
+          const matchedTp = allTreatmentPlans.find(tp => Number(tp.treatment_id) === Number(bi.treatment_plan_id));
+          if (matchedTp?.appointment_id) return Number(matchedTp.appointment_id);
+        }
+        if (bi.rx_item_id) {
+          for (const pr of allPrescs) {
+            if (pr.items.some(it => Number(it.id) === Number(bi.rx_item_id)) && pr.appointment_id) {
+              return Number(pr.appointment_id);
+            }
+          }
+        }
+      }
+    }
+    if (apptsChrono.length === 1) return Number(apptsChrono[0].appointment_id);
+    const recDate = formatDateString(record.created_at || record.visit_date || record.start_date);
+    if (recDate) {
+      const sameDateAppt = allAppts.find(a => formatDateString(a.appointment_date) === recDate);
+      if (sameDateAppt) return Number(sameDateAppt.appointment_id);
+    }
+    return null;
+  };
+
+  const visitMap = new Map();
+  allAppts.forEach(a => {
+    const apptId = Number(a.appointment_id);
+    const c = consultByApptId.get(apptId) || null;
+    visitMap.set(apptId, {
+      appointment: a,
+      consultation: c,
+      prescription: null,
+      treatment_plans: [],
+      packages: [],
+      bills: []
+    });
+  });
+
+  allPrescs.forEach(pr => {
+    const vId = resolveRecordVisitId(pr);
+    const bucket = vId ? visitMap.get(vId) : null;
+    if (bucket && !bucket.prescription) {
+      bucket.prescription = pr;
+    }
+  });
+
+  allTreatmentPlans.forEach(tp => {
+    const vId = resolveRecordVisitId(tp);
+    const bucket = vId ? visitMap.get(vId) : null;
+    if (bucket) bucket.treatment_plans.push(tp);
+  });
+
+  const rxToVisit = new Map();
+  allPrescs.forEach(pr => {
+    const vId = resolveRecordVisitId(pr);
+    if (vId) rxToVisit.set(Number(pr.prescription_id), vId);
+  });
+
+  allPackages.forEach(pk => {
+    let vId = pk.prescription_id ? rxToVisit.get(Number(pk.prescription_id)) : null;
+    if (!vId) vId = resolveRecordVisitId(pk);
+    const bucket = vId ? visitMap.get(vId) : null;
+    if (bucket) bucket.packages.push(pk);
+  });
+
+  const proNonConsultBills = allBills.filter(b => b.bill_type !== 'consultation' && !['refunded', 'cancelled'].includes(String(b.status || '').toLowerCase()));
+  proNonConsultBills.forEach(b => {
+    const vId = resolveRecordVisitId(b);
+    const bucket = vId ? visitMap.get(vId) : null;
+    if (bucket) bucket.bills.push(b);
+  });
+
+  const currentBucket = activeApptId ? visitMap.get(Number(activeApptId)) : null;
+  const currentVisit = currentBucket
+    ? {
+        appointment_id: currentBucket.appointment.appointment_id,
+        appointment_date: formatDateString(currentBucket.appointment.appointment_date),
+        appointment_time: currentBucket.appointment.appointment_time,
+        appointment_status: currentBucket.appointment.status,
+        consultation_id: currentBucket.consultation?.consultation_id || null,
+        doctor_id: currentBucket.consultation?.doctor_id || currentBucket.appointment.doctor_id,
+        doctor_name: currentBucket.consultation?.doctor_name || currentBucket.appointment.doctor_name,
+        prescription: currentBucket.prescription,
+        treatment_plans: currentBucket.treatment_plans,
+        packages: currentBucket.packages,
+        bills: currentBucket.bills
+      }
+    : null;
+
+  const previousVisits = [];
+  for (const a of allAppts) {
+    const apptId = Number(a.appointment_id);
+    if (activeApptId && apptId === Number(activeApptId)) continue;
+    const b = visitMap.get(apptId);
+    if (!b) continue;
+    const hasUnbilledTp = b.treatment_plans.some(tp => !tp.is_billed);
+    const hasUnbilledRx = Boolean(b.prescription?.items?.some(it => !it.is_billed));
+    const hasUnbilledPkg = b.packages.some(pk => !pk.already_billed);
+    previousVisits.push({
+      appointment_id: b.appointment.appointment_id,
+      appointment_date: formatDateString(b.appointment.appointment_date),
+      appointment_time: b.appointment.appointment_time,
+      appointment_status: b.appointment.status,
+      consultation_id: b.consultation?.consultation_id || null,
+      doctor_id: b.consultation?.doctor_id || b.appointment.doctor_id,
+      doctor_name: b.consultation?.doctor_name || b.appointment.doctor_name,
+      diagnosis: b.consultation?.primary_diagnosis_text || b.consultation?.secondary_diagnosis_text || null,
+      prescription: b.prescription,
+      treatment_plans: b.treatment_plans,
+      packages: b.packages,
+      bills: b.bills,
+      has_unbilled_items: hasUnbilledTp || hasUnbilledRx || hasUnbilledPkg
+    });
+  }
+
+  return {
+    allAppts,
+    activeAppt,
+    activeApptId,
+    allConsults,
+    allPrescs,
+    allTreatmentPlans,
+    allPackages,
+    allBills,
+    currentBucket,
+    currentVisit,
+    previousVisits
+  };
 }
 
 // Helper: Enforce branch scoping for non-super_admin users
@@ -635,110 +994,16 @@ async function getPatientOverview(req, res) {
       return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access patient from another branch'));
     }
 
-    // Active or Most Relevant Appointment for Workflow Stage Tracking
-    const apptRes = await db.query(`
-      SELECT a.appointment_id, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time,
-             a.appointment_type, a.status as appointment_status, a.created_at,
-             u.full_name as doctor_name, d.specialization as doctor_specialization
-      FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE a.patient_id = $1
-      ORDER BY 
-        CASE 
-          WHEN a.status IN ('doctor_completed', 'pro_pending') THEN 1
-          WHEN a.status = 'pro_completed' THEN 2
-          WHEN a.status = 'completed' THEN 3
-          ELSE 4
-        END ASC,
-        a.appointment_id DESC LIMIT 1
-    `, [patientId]);
+    const requestedApptId = req.query.appointment_id ? parseInt(req.query.appointment_id, 10) : null;
+    const scope = await buildPatientVisitScope(patientId, isNaN(requestedApptId) ? null : requestedApptId);
 
-    const activeAppt = apptRes.rows[0] || null;
-    const activeApptId = activeAppt ? activeAppt.appointment_id : null;
+    const activeAppt = scope.activeAppt;
+    const consultation = scope.currentBucket?.consultation || scope.allConsults[0] || null;
+    // Current-visit prescription ONLY (never pulls an older visit's prescription for multi-visit billing prefill)
+    const currentPrescription = scope.currentBucket?.prescription || (scope.allAppts.length <= 1 ? (scope.allPrescs[0] || null) : null);
 
-    // Relevant Consultation Data (STRIP doctor_notes!)
-    const consultRes = await db.query(`
-      SELECT c.consultation_id, c.appointment_id, c.doctor_id, u.full_name as doctor_name,
-             d.specialization as doctor_specialization,
-             c.chief_complaint, c.symptoms, c.general_examination, c.physical_examination,
-             c.primary_diagnosis_text, c.secondary_diagnosis_text, c.diagnosis_description,
-             c.investigations, c.followup_recommended, c.followup_recommended_date,
-             c.followup_instructions, c.pro_required, c.pro_reason, c.pro_instructions,
-             c.status as consultation_status, c.created_at
-      FROM consultations c
-      LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE c.patient_id = $1
-      ORDER BY 
-        CASE 
-          WHEN $2::int IS NOT NULL AND c.appointment_id = $2::int THEN 1
-          WHEN c.status = 'completed' THEN 2
-          ELSE 3
-        END ASC,
-        c.consultation_id DESC LIMIT 1
-    `, [patientId, activeApptId]);
-
-    const consultation = consultRes.rows[0] || null;
-
-    // Latest or Linked Prescription
-    const prescRes = await db.query(`
-      SELECT p.id as prescription_id, p.created_at, p.pharmacy_status, p.appointment_id, p.consultation_id,
-             COALESCE(
-               json_agg(
-                 json_build_object(
-                   'id', pi.id,
-                   'prescription_id', pi.prescription_id,
-                   'medicine_id', pi.medicine_id,
-                   'medicine_name', mm.medicine_name,
-                   'generic_name', mm.generic_name,
-                   'dosage', pi.dosage,
-                   'frequency', pi.frequency,
-                   'route', pi.route,
-                   'duration_days', pi.duration_days,
-                   'quantity', pi.quantity,
-                   'timing', pi.timing,
-                   'food_instruction', pi.food_instruction,
-                   'special_instructions', pi.special_instructions,
-                   'dispensed', pi.dispensed,
-                   'dispensed_at', pi.dispensed_at,
-                   'dispensed_by', pi.dispensed_by,
-                   'dispense_status', pi.dispense_status,
-                   'dispensed_quantity', pi.dispensed_quantity,
-                   'hold_reason', pi.hold_reason
-                 )
-               ) FILTER (WHERE pi.id IS NOT NULL), '[]'::json
-             ) as items
-      FROM prescriptions p
-      LEFT JOIN prescription_items pi ON p.id = pi.prescription_id
-      LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
-      WHERE p.patient_id = $1
-      GROUP BY p.id
-      ORDER BY 
-        CASE 
-          WHEN $2::int IS NOT NULL AND p.appointment_id = $2::int THEN 1
-          ELSE 2
-        END ASC,
-        p.id DESC LIMIT 1
-    `, [patientId, activeApptId]);
-
-    // Financials
-    const billsRes = await db.query(`
-      SELECT b.*,
-             GREATEST(0, COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = b.bill_id), 0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = b.bill_id), 0)) as paid_amount,
-             CASE
-               WHEN b.status = 'refunded' THEN 'refunded'
-               WHEN (COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = b.bill_id), 0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = b.bill_id), 0)) >= b.final_amount THEN 'paid'
-               WHEN (COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = b.bill_id), 0) - COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = b.bill_id), 0)) > 0 THEN 'partial'
-               ELSE 'unpaid'
-             END as payment_status,
-             u.full_name as created_by_name,
-             u.role as created_by_role
-      FROM bills b
-      LEFT JOIN users u ON b.created_by = u.user_id
-      WHERE b.patient_id = $1
-      ORDER BY b.bill_id DESC
-    `, [patientId]);
+    // Financials & CRM
+    const billsRes = { rows: scope.allBills };
     const paymentsRes = await db.query(`
       SELECT p.*,
              COALESCE((SELECT SUM(amount) FROM refunds WHERE payment_id = p.payment_id), 0) as refunded_amount
@@ -764,70 +1029,20 @@ async function getPatientOverview(req, res) {
     const callsRes = await db.query(`SELECT * FROM call_records WHERE patient_id = $1 ORDER BY call_id DESC`, [patientId]);
     const followupsRes = await db.query(`SELECT * FROM crm_followups WHERE patient_id = $1 ORDER BY id DESC`, [patientId]);
     const renewalsRes = await db.query(`SELECT * FROM renewals WHERE patient_id = $1 ORDER BY id DESC`, [patientId]);
-    const packagesRes = await db.query(`SELECT * FROM packages WHERE patient_id = $1 ORDER BY package_id DESC`, [patientId]);
-    // Treatment Plans prescribed by Doctor
-    const tpRes = await db.query(`SELECT * FROM treatment_plans WHERE patient_id = $1 ORDER BY treatment_id DESC`, [patientId]);
-
-    // Full Historical Timeline Collections
-    const allApptsRes = await db.query(`
-      SELECT a.appointment_id, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time,
-             a.appointment_type, a.status, a.created_at,
-             u.full_name as doctor_name, d.specialization as doctor_specialization
-      FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE a.patient_id = $1
-      ORDER BY a.appointment_id DESC
-    `, [patientId]);
-
-    const allConsultsRes = await db.query(`
-      SELECT c.consultation_id, c.appointment_id, c.doctor_id, u.full_name as doctor_name,
-             d.specialization as doctor_specialization,
-             c.chief_complaint, c.symptoms, c.primary_diagnosis_text, c.secondary_diagnosis_text,
-             c.diagnosis_description, c.investigations, c.followup_recommended,
-             c.followup_recommended_date, c.followup_instructions, c.pro_required,
-             c.pro_reason, c.status, c.created_at
-      FROM consultations c
-      LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE c.patient_id = $1
-      ORDER BY c.consultation_id DESC
-    `, [patientId]);
-
-    const allPrescRes = await db.query(`
-      SELECT p.id as prescription_id, p.appointment_id, p.consultation_id, p.created_at,
-             p.pharmacy_status, u.full_name as doctor_name,
-             COALESCE(
-               json_agg(
-                 json_build_object(
-                   'id', pi.id,
-                   'medicine_id', pi.medicine_id,
-                   'medicine_name', mm.medicine_name,
-                   'dosage', pi.dosage,
-                   'frequency', pi.frequency,
-                   'duration_days', pi.duration_days,
-                   'quantity', pi.quantity,
-                   'dispense_status', pi.dispense_status,
-                   'dispensed_quantity', pi.dispensed_quantity
-                 )
-               ) FILTER (WHERE pi.id IS NOT NULL), '[]'::json
-             ) as items
-      FROM prescriptions p
-      LEFT JOIN doctors d ON p.doctor_id = d.doctor_id
-      LEFT JOIN users u ON d.user_id = u.user_id
-      LEFT JOIN prescription_items pi ON p.id = pi.prescription_id
-      LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
-      WHERE p.patient_id = $1
-      GROUP BY p.id, u.full_name
-      ORDER BY p.id DESC
-    `, [patientId]);
+    const packagesRes = { rows: scope.allPackages };
+    const tpRes = { rows: scope.allTreatmentPlans };
+    const allApptsRes = { rows: scope.allAppts };
+    const allConsultsRes = { rows: scope.allConsults };
+    const allPrescRes = { rows: scope.allPrescs };
 
     const overview = {
       patient,
       appointment: activeAppt,
       consultation, // Note: doctor_notes is NOT included here!
-      prescription: prescRes.rows[0] || null,
+      prescription: currentPrescription,
       treatment_plans: tpRes.rows,
+      current_visit: scope.currentVisit,
+      previous_visits: scope.previousVisits,
       financials: {
         bills: billsRes.rows,
         payments: paymentsRes.rows,
@@ -1495,7 +1710,7 @@ async function getPrescriptionItemModifications(req, res) {
 async function createBill(req, res) {
   const client = await db.pool.connect();
   try {
-    const { patient_id, doctor_id, bill_type, items, discount_amount, package_id, coupon_code, coupon_id, treatment_plan_ids } = req.body;
+    const { patient_id, doctor_id, bill_type, items, discount_amount, package_id, coupon_code, coupon_id, treatment_plan_ids, appointment_id } = req.body;
 
     if (!patient_id || !bill_type) {
       return res.status(400).json(formatResponse(false, null, 'patient_id, bill_type, and items array are required'));
@@ -1525,18 +1740,29 @@ async function createBill(req, res) {
       SELECT
         EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'treatment_plans' AND column_name = 'billing_status')    AS has_billing_status,
         EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'treatment_plans' AND column_name = 'billed_in_bill_id') AS has_billed_in_bill_id,
-        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'bill_items'      AND column_name = 'treatment_plan_id')  AS has_treatment_plan_id
+        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'bill_items'      AND column_name = 'treatment_plan_id')  AS has_treatment_plan_id,
+        EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'bill_items'      AND column_name = 'rx_item_id')         AS has_rx_item_id
     `);
     const hasBillingStatus   = colCheck.rows[0].has_billing_status;
     const hasBilledInBillId  = colCheck.rows[0].has_billed_in_bill_id;
     const hasTreatmentPlanId = colCheck.rows[0].has_treatment_plan_id;
+    const hasRxItemId        = colCheck.rows[0].has_rx_item_id;
 
-    if (treatment_plan_ids && Array.isArray(treatment_plan_ids) && treatment_plan_ids.length > 0) {
-      const cleanIds = treatment_plan_ids.map(id => parseInt(id, 10)).filter(id => !isNaN(id) && id > 0);
-      if (cleanIds.length === 0) {
-        await client.query('ROLLBACK');
-        return res.status(400).json(formatResponse(false, null, 'treatment_plan_ids must be valid positive integers'));
-      }
+    // Collect treatment_plan_ids passed at top level OR attached to individual items[]
+    const combinedPlanIds = new Set(
+      (Array.isArray(treatment_plan_ids) ? treatment_plan_ids : [])
+        .map(id => parseInt(id, 10))
+        .filter(id => !isNaN(id) && id > 0)
+    );
+    if (Array.isArray(items)) {
+      items.forEach(it => {
+        const tpId = parseInt(it?.treatment_plan_id, 10);
+        if (!isNaN(tpId) && tpId > 0) combinedPlanIds.add(tpId);
+      });
+    }
+
+    if (combinedPlanIds.size > 0) {
+      const cleanIds = Array.from(combinedPlanIds);
 
       // Build SELECT dynamically — only request billing_status if column exists
       const selectCols = hasBillingStatus
@@ -1566,6 +1792,31 @@ async function createBill(req, res) {
       }
 
       planRows = planRes.rows;
+    }
+
+    // Duplicate-billing guard for prescription items (rx_item_id)
+    if (hasRxItemId && Array.isArray(items) && items.length > 0) {
+      const rxItemIds = [...new Set(items.map(it => parseInt(it?.rx_item_id, 10)).filter(id => !isNaN(id) && id > 0))];
+      if (rxItemIds.length > 0) {
+        const dupRxRes = await client.query(
+          `SELECT bi.rx_item_id, b.bill_number, mm.medicine_name
+           FROM bill_items bi
+           JOIN bills b ON bi.bill_id = b.bill_id
+           LEFT JOIN prescription_items pi ON bi.rx_item_id = pi.id
+           LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
+           WHERE bi.rx_item_id = ANY($1::int[])
+             AND COALESCE(b.status::text, '') NOT IN ('cancelled', 'refunded')
+           LIMIT 1`,
+          [rxItemIds]
+        );
+        if (dupRxRes.rows.length > 0) {
+          const dup = dupRxRes.rows[0];
+          await client.query('ROLLBACK');
+          return res.status(409).json(
+            formatResponse(false, null, `Prescription item "${dup.medicine_name || `#${dup.rx_item_id}`}" has already been billed in Invoice #${dup.bill_number}. Duplicate billing is not allowed.`)
+          );
+        }
+      }
     }
 
     // ── PACKAGE VALIDATION & AUTHORITATIVE PRICING ────────────────────────
@@ -1663,17 +1914,29 @@ async function createBill(req, res) {
         .forEach(it => {
           const price = safeMultiply(it.unit_price || it.amount || 0, it.quantity || 1);
           subtotal = safeAdd(subtotal, price);
-          allItems.push({ charge_type: it.charge_type || 'Service', description: it.description || it.item_name || 'Service', amount: price, treatment_plan_id: null });
+          allItems.push({
+            charge_type: it.charge_type || 'Service',
+            description: it.description || it.item_name || 'Service',
+            amount: price,
+            treatment_plan_id: null,
+            rx_item_id: it.rx_item_id ? parseInt(it.rx_item_id, 10) : null
+          });
         });
     } else if (planRows.length > 0) {
       planRows.forEach(plan => {
-        allItems.push({ charge_type: plan.treatment_type || 'homeopathy', description: plan.treatment_name, amount: 0, treatment_plan_id: hasTreatmentPlanId ? plan.treatment_id : null });
+        allItems.push({ charge_type: plan.treatment_type || 'homeopathy', description: plan.treatment_name, amount: 0, treatment_plan_id: hasTreatmentPlanId ? plan.treatment_id : null, rx_item_id: null });
       });
     } else {
       for (const it of manualItems) {
         const price = safeMultiply(it.unit_price || it.amount || 0, it.quantity || 1);
         subtotal = safeAdd(subtotal, price);
-        allItems.push({ charge_type: it.charge_type || it.item_name || 'Service', description: it.description || it.item_name || 'Service Item', amount: price, treatment_plan_id: null });
+        allItems.push({
+          charge_type: it.charge_type || it.item_name || 'Service',
+          description: it.description || it.item_name || 'Service Item',
+          amount: price,
+          treatment_plan_id: null,
+          rx_item_id: it.rx_item_id ? parseInt(it.rx_item_id, 10) : null
+        });
       }
     }
 
@@ -1725,11 +1988,42 @@ async function createBill(req, res) {
     const branchId = req.user.branch_id || (packageRow ? packageRow.branch_id : 1);
     const finalBillType = packageRow ? 'package' : bill_type;
 
+    // Resolve visit appointment_id cleanly so new bills are explicitly scoped to their visit
+    let resolvedApptId = appointment_id ? parseInt(appointment_id, 10) : null;
+    if (resolvedApptId && !isNaN(resolvedApptId)) {
+      const apChk = await client.query(`SELECT appointment_id FROM appointments WHERE appointment_id = $1 AND patient_id = $2`, [resolvedApptId, patient_id]);
+      if (apChk.rows.length === 0) resolvedApptId = null;
+    } else {
+      resolvedApptId = null;
+    }
+    if (!resolvedApptId && planRows.length > 0) {
+      const planApptRes = await client.query(
+        `SELECT c.appointment_id FROM treatment_plans tp JOIN consultations c ON tp.consultation_id = c.consultation_id WHERE tp.treatment_id = $1 LIMIT 1`,
+        [planRows[0].treatment_id]
+      );
+      if (planApptRes.rows[0]?.appointment_id) resolvedApptId = planApptRes.rows[0].appointment_id;
+    }
+    if (!resolvedApptId) {
+      const activeApptRes = await client.query(`
+        SELECT appointment_id FROM appointments
+        WHERE patient_id = $1
+        ORDER BY
+          CASE
+            WHEN status IN ('doctor_completed', 'pro_pending') THEN 1
+            WHEN status = 'pro_completed' THEN 2
+            WHEN status = 'completed' THEN 3
+            ELSE 4
+          END ASC,
+          appointment_id DESC LIMIT 1
+      `, [patient_id]);
+      if (activeApptRes.rows[0]?.appointment_id) resolvedApptId = activeApptRes.rows[0].appointment_id;
+    }
+
     const billRes = await client.query(`
-      INSERT INTO bills (bill_number, patient_id, doctor_id, bill_type, amount, discount_amount, final_amount, created_by, branch_id, package_id, status, coupon_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'created'::bill_status, $11)
+      INSERT INTO bills (bill_number, patient_id, doctor_id, bill_type, amount, discount_amount, final_amount, created_by, branch_id, package_id, status, coupon_id, appointment_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'created'::bill_status, $11, $12)
       RETURNING *
-    `, [billNo, patient_id, docIdToUse, finalBillType, subtotal, discAmt, totalAmount, createdBy, branchId, packageRow ? packageRow.package_id : (package_id || null), resolvedCoupon ? resolvedCoupon.id : null]);
+    `, [billNo, patient_id, docIdToUse, finalBillType, subtotal, discAmt, totalAmount, createdBy, branchId, packageRow ? packageRow.package_id : (package_id || null), resolvedCoupon ? resolvedCoupon.id : null, resolvedApptId]);
 
     const bill = billRes.rows[0];
     bill.subtotal = subtotal;
@@ -1749,7 +2043,12 @@ async function createBill(req, res) {
 
     // ── INSERT BILL ITEMS ─────────────────────────────────────────────────
     for (const item of allItems) {
-      if (hasTreatmentPlanId) {
+      if (hasTreatmentPlanId && hasRxItemId) {
+        await client.query(
+          `INSERT INTO bill_items (bill_id, charge_type, description, amount, treatment_plan_id, rx_item_id) VALUES ($1, $2, $3, $4, $5, $6)`,
+          [bill.bill_id, item.charge_type, item.description, item.amount, item.treatment_plan_id || null, item.rx_item_id || null]
+        );
+      } else if (hasTreatmentPlanId) {
         await client.query(
           `INSERT INTO bill_items (bill_id, charge_type, description, amount, treatment_plan_id) VALUES ($1, $2, $3, $4, $5)`,
           [bill.bill_id, item.charge_type, item.description, item.amount, item.treatment_plan_id || null]
@@ -1834,19 +2133,31 @@ async function getTreatmentPlansForBilling(req, res) {
     ].join(', ');
 
     const orderBy = hasBillingStatus ? 'tp.billing_status ASC, tp.treatment_id DESC' : 'tp.treatment_id DESC';
+    const requestedApptId = req.query.appointment_id ? parseInt(req.query.appointment_id, 10) : null;
+    const params = [patientId];
+    let apptFilter = '';
+    if (requestedApptId && !isNaN(requestedApptId)) {
+      params.push(requestedApptId);
+      apptFilter = ` AND c.appointment_id = $${params.length}`;
+    }
 
     const result = await db.query(`
       SELECT
         tp.treatment_id, tp.treatment_name, tp.treatment_type,
         tp.duration, tp.duration_unit, tp.start_date, tp.end_date,
         tp.status, ${extraCols}, tp.doctor_id,
+        tp.consultation_id, c.appointment_id, a.appointment_date,
+        b.bill_number as billed_in_bill_number,
         u.full_name as doctor_name, tp.instructions, tp.created_at
       FROM treatment_plans tp
+      LEFT JOIN consultations c ON tp.consultation_id = c.consultation_id
+      LEFT JOIN appointments a ON c.appointment_id = a.appointment_id
       LEFT JOIN doctors d ON tp.doctor_id = d.doctor_id
       LEFT JOIN users u ON d.user_id = u.user_id
-      WHERE tp.patient_id = $1
+      LEFT JOIN bills b ON ${hasBilledInBillId ? 'tp.billed_in_bill_id = b.bill_id' : 'false'}
+      WHERE tp.patient_id = $1${apptFilter}
       ORDER BY ${orderBy}
-    `, [patientId]);
+    `, params);
 
     const plans = result.rows.map(tp => ({
       ...tp,
@@ -2158,7 +2469,13 @@ async function getRefundSlipData(refundId) {
     WHERE r.refund_id = $1
   `;
   const res = await db.query(query, [refundId]);
-  return res.rows[0] || null;
+  if (!res.rows[0]) return null;
+  const hsRes = await db.query(
+    `SELECT setting_key, setting_value FROM hospital_settings WHERE setting_key IN ('hospital_address', 'hospital_phone', 'hospital_email')`
+  );
+  const settingsOverride = {};
+  hsRes.rows.forEach((r) => { settingsOverride[r.setting_key] = r.setting_value; });
+  return { ...res.rows[0], ...sanitizeBranchContact(res.rows[0], settingsOverride) };
 }
 
 async function refundPayment(req, res) {
@@ -3452,6 +3769,9 @@ async function evaluatePROChecklist(patientId) {
     return null;
   }
   const patient = ptRes.rows[0];
+  const scope = await buildPatientVisitScope(patientId);
+  const activeVisit = scope.currentVisit;
+  const activeAppt = scope.activeAppt;
 
   // 1. Doctor consultation completed check
   const consultRes = await db.query(`
@@ -3461,8 +3781,10 @@ async function evaluatePROChecklist(patientId) {
     LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
     LEFT JOIN users u ON d.user_id = u.user_id
     WHERE c.patient_id = $1 AND c.status = 'completed'
-    ORDER BY c.consultation_id DESC LIMIT 1
-  `, [patientId]);
+    ORDER BY
+      CASE WHEN $2::int IS NOT NULL AND c.appointment_id = $2::int THEN 0 ELSE 1 END ASC,
+      c.consultation_id DESC LIMIT 1
+  `, [patientId, activeAppt?.appointment_id || null]);
 
   const apptCheckRes = await db.query(`
     SELECT a.appointment_id, a.status, u.full_name as doctor_name
@@ -3470,8 +3792,10 @@ async function evaluatePROChecklist(patientId) {
     LEFT JOIN doctors d ON a.doctor_id = d.doctor_id
     LEFT JOIN users u ON d.user_id = u.user_id
     WHERE a.patient_id = $1 AND a.status IN ('doctor_completed', 'pro_pending', 'pro_completed', 'completed')
-    ORDER BY a.appointment_id DESC LIMIT 1
-  `, [patientId]);
+    ORDER BY
+      CASE WHEN $2::int IS NOT NULL AND a.appointment_id = $2::int THEN 0 ELSE 1 END ASC,
+      a.appointment_id DESC LIMIT 1
+  `, [patientId, activeAppt?.appointment_id || null]);
 
   const completedConsult = consultRes.rows[0] || null;
   const completedAppt = apptCheckRes.rows[0] || null;
@@ -3482,51 +3806,34 @@ async function evaluatePROChecklist(patientId) {
     SELECT c.primary_diagnosis_text, c.secondary_diagnosis_text, c.primary_diagnosis_id
     FROM consultations c
     WHERE c.patient_id = $1 AND (c.primary_diagnosis_text IS NOT NULL OR c.primary_diagnosis_id IS NOT NULL OR c.secondary_diagnosis_text IS NOT NULL)
-    ORDER BY c.consultation_id DESC LIMIT 1
-  `, [patientId]);
+    ORDER BY
+      CASE WHEN $2::int IS NOT NULL AND c.appointment_id = $2::int THEN 0 ELSE 1 END ASC,
+      c.consultation_id DESC LIMIT 1
+  `, [patientId, activeAppt?.appointment_id || null]);
   const diagnosisReviewed = diagRes.rows.length > 0;
   const diagnosisText = diagRes.rows[0]?.primary_diagnosis_text || diagRes.rows[0]?.secondary_diagnosis_text || null;
 
-  // 3. Prescription Item Details Reviewed check
-  const prescRes = await db.query(`
-    SELECT p.id, COUNT(pi.id) as item_count
-    FROM prescriptions p
-    JOIN prescription_items pi ON p.id = pi.prescription_id
-    WHERE p.patient_id = $1
-    GROUP BY p.id
-    ORDER BY p.id DESC LIMIT 1
-  `, [patientId]);
-  const prescriptionReviewed = prescRes.rows.length > 0;
-  const prescriptionItemCount = prescRes.rows.length > 0 ? parseInt(prescRes.rows[0].item_count, 10) : 0;
+  // 3. Prescription Item Details Reviewed check (current visit when multi-visit; fallback only for single/legacy visit)
+  const visitRx = activeVisit?.prescription || (scope.allAppts.length === 0 ? scope.allPrescs[0] : null);
+  const prescriptionReviewed = Boolean(visitRx && Array.isArray(visitRx.items) && visitRx.items.length > 0);
+  const prescriptionItemCount = prescriptionReviewed ? visitRx.items.length : 0;
 
-  // 4. Treatment / Package Details Confirmed check
-  const tpRes = await db.query(`SELECT treatment_id, treatment_name FROM treatment_plans WHERE patient_id = $1 ORDER BY treatment_id DESC`, [patientId]);
-  const pkgRes = await db.query(`SELECT package_id, package_name FROM packages WHERE patient_id = $1 ORDER BY package_id DESC`, [patientId]);
-  const treatBillRes = await db.query(`
-    SELECT bill_id, bill_number
-    FROM bills
-    WHERE patient_id = $1
-      AND bill_type IN ('treatment', 'package')
-      AND COALESCE(status::text, '') NOT IN ('refunded', 'cancelled')
-    ORDER BY bill_id DESC LIMIT 1
-  `, [patientId]);
-  const treatmentPackageConfirmed = tpRes.rows.length > 0 || pkgRes.rows.length > 0 || treatBillRes.rows.length > 0;
+  // 4. Treatment / Package Details Confirmed check (scoped to current visit)
+  const visitTps = activeVisit ? activeVisit.treatment_plans : scope.allTreatmentPlans;
+  const visitPkgs = activeVisit ? activeVisit.packages : scope.allPackages;
+  const visitBillsAll = activeVisit
+    ? activeVisit.bills
+    : scope.allBills.filter(b => b.bill_type !== 'consultation' && !['refunded', 'cancelled'].includes(String(b.status || '').toLowerCase()));
 
-  // 5. Treatment / Package Invoice Generated check (non-consultation bill)
-  const billsRes = await db.query(`
-    SELECT bill_id, bill_number, amount, final_amount, status, bill_type
-    FROM bills
-    WHERE patient_id = $1
-      AND bill_type != 'consultation'
-      AND COALESCE(status::text, '') NOT IN ('refunded', 'cancelled')
-    ORDER BY bill_id DESC
-  `, [patientId]);
-  const bills = billsRes.rows;
+  const treatmentPackageConfirmed = visitTps.length > 0 || visitPkgs.length > 0 || visitBillsAll.length > 0;
+
+  // 5. Treatment / Package Invoice Generated check (strictly current visit non-consultation bill)
+  const bills = visitBillsAll;
   const billingCompleted = bills.length > 0;
   const latestBill = bills[0] || null;
   const billIds = bills.map(b => b.bill_id);
 
-  // 6. Payment or Outstanding Due Recorded check (strictly scoped to non-consultation bills)
+  // 6. Payment or Outstanding Due Recorded check (strictly scoped to current visit's non-consultation bills)
   let netPaid = 0;
   let totalBilled = 0;
   let balanceDue = 0;
@@ -3551,7 +3858,7 @@ async function evaluatePROChecklist(patientId) {
     const dueRes = await db.query(`
       SELECT id, bill_id, due_amount, status
       FROM due_patients
-      WHERE patient_id = $1 AND (bill_id = ANY($2::int[]) OR bill_id IS NULL)
+      WHERE patient_id = $1 AND bill_id = ANY($2::int[])
       ORDER BY id DESC
     `, [patientId, billIds]);
 
@@ -3586,13 +3893,14 @@ async function evaluatePROChecklist(patientId) {
   };
 
   const metadata = {
+    appointment_id: activeVisit?.appointment_id || null,
     doctor_name: completedConsult?.doctor_name || completedAppt?.doctor_name || null,
     diagnosis: diagnosisText,
     primary_diagnosis: diagnosisText,
-    prescription_id: prescRes.rows[0]?.id || null,
+    prescription_id: visitRx?.prescription_id || null,
     prescription_items_count: prescriptionItemCount,
-    treatment_name: tpRes.rows[0]?.treatment_name || pkgRes.rows[0]?.package_name || null,
-    treatment_plans_count: tpRes.rows.length,
+    treatment_name: visitTps[0]?.treatment_name || visitPkgs[0]?.package_name || null,
+    treatment_plans_count: visitTps.length,
     bill_id: latestBill?.bill_id || null,
     bill_number: latestBill?.bill_number || null,
     bill_final_amount: latestBill ? roundMoney(latestBill.final_amount) : 0,
@@ -3908,8 +4216,15 @@ async function getBillDetails(req, res) {
     const latestPayment = paymentsRes.rows[paymentsRes.rows.length - 1] || null;
     const cashierName = latestPayment?.received_by_name || bill.created_by_name || 'PRO Desk';
 
+    const hsRes = await db.query(
+      `SELECT setting_key, setting_value FROM hospital_settings WHERE setting_key IN ('hospital_address', 'hospital_phone', 'hospital_email')`
+    );
+    const settingsOverride = {};
+    hsRes.rows.forEach((r) => { settingsOverride[r.setting_key] = r.setting_value; });
+
     const invoiceData = {
       ...bill,
+      ...sanitizeBranchContact(bill, settingsOverride),
       items: itemsRes.rows.length > 0 ? itemsRes.rows : [
         { id: 1, charge_type: bill.bill_type === 'treatment' ? 'Treatment' : 'Package', description: `${bill.bill_type.toUpperCase()} Charges`, amount: bill.amount }
       ],

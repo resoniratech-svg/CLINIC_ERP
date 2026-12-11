@@ -39,6 +39,8 @@ router.put('/prescriptions/items/:item_id/select-batch', authorizeRoles('pharmac
 // 5. Dispensing Workflow
 router.post('/prescriptions/:id/dispense/draft', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.saveDispenseDraft);
 router.post('/prescriptions/:id/dispense/complete', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.completeDispensing);
+router.get('/prescriptions/:id/dispense-slips', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.getPrescriptionDispenseSlips);
+router.post('/prescriptions/:id/dispense-slips/print', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.recordDispenseSlipPrint);
 router.put('/prescriptions/items/:item_id/status', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.updateItemDispenseStatus);
 router.post('/prescriptions/items/:item_id/status', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.updateItemDispenseStatus);
 

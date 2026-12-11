@@ -6,6 +6,7 @@ const {
   resolveOptionalSerial,
   parseMedicineWorkbook
 } = require('../utils/medicineImportParser');
+const { sanitizeBranchContact } = require('../config/clinicInfo');
 
 // Branch scoping helper for Pharmacy endpoints
 function isPharmacyCrossBranchForbidden(req, resourceBranchId) {
@@ -22,6 +23,34 @@ function getEffectiveBranchId(req, fallbackBranchId = 1) {
     return Number(fallbackBranchId || req.user?.branch_id || 1);
   }
   return Number(req.user?.branch_id || fallbackBranchId || 1);
+}
+
+let dispenseSlipsSchemaEnsured = false;
+async function ensureDispenseSlipsTable(runner = db) {
+  if (dispenseSlipsSchemaEnsured) return;
+  await runner.query(`
+    CREATE TABLE IF NOT EXISTS prescription_dispense_slips (
+      id SERIAL PRIMARY KEY,
+      prescription_id INTEGER NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+      branch_id INTEGER NOT NULL DEFAULT 1 REFERENCES branches(branch_id),
+      round_number INTEGER NOT NULL DEFAULT 1,
+      slip_number VARCHAR(60) NOT NULL,
+      dispensed_by INTEGER REFERENCES users(user_id),
+      dispensed_by_name VARCHAR(150),
+      dispensed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      pharmacy_status_after VARCHAR(40),
+      payment_status_snapshot VARCHAR(40),
+      paid_amount_snapshot NUMERIC(12,2),
+      due_amount_snapshot NUMERIC(12,2),
+      items_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+      print_count INTEGER NOT NULL DEFAULT 0,
+      first_printed_at TIMESTAMPTZ,
+      last_printed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await runner.query(`CREATE INDEX IF NOT EXISTS idx_dispense_slips_rx ON prescription_dispense_slips(prescription_id, round_number)`);
+  dispenseSlipsSchemaEnsured = true;
 }
 
 // -------------------------------------------------------------
@@ -201,7 +230,11 @@ async function getPrescriptionQueue(req, res) {
         ORDER BY b_sub.bill_id DESC
         LIMIT 1
       ) b ON true
-      WHERE ( (a.status = 'pro_completed' AND p.rn = 1) OR (p.package_id IS NOT NULL AND (pkg.status IS NULL OR pkg.status != 'cancelled')) )
+      WHERE (
+        (a.status = 'pro_completed' AND p.rn = 1)
+        OR (a.status = 'completed' AND p.pharmacy_status IN ('dispensed', 'partially_dispensed') AND p.rn = 1)
+        OR (p.package_id IS NOT NULL AND (pkg.status IS NULL OR pkg.status != 'cancelled'))
+      )
     `;
     const params = [];
 
@@ -252,10 +285,13 @@ async function processPrescription(req, res) {
              COALESCE(u.full_name, 'PRO Desk') as doctor_name,
              a.appointment_date, COALESCE(a.status, 'pro_completed') as appointment_status,
              b.bill_id, b.bill_number, b.status as bill_status, b.final_amount,
-             pkg.package_name, pkg.payment_status as package_payment_status
+             pkg.package_name, pkg.payment_status as package_payment_status,
+             br.branch_name, br.branch_code,
+             br.address as branch_address, br.phone_number as branch_phone, br.email as branch_email
       FROM prescriptions p
       LEFT JOIN appointments a ON p.appointment_id = a.appointment_id
       JOIN patients pt ON p.patient_id = pt.patient_id
+      LEFT JOIN branches br ON COALESCE(p.branch_id, pt.branch_id, 1) = br.branch_id
       LEFT JOIN doctors d ON p.doctor_id = d.doctor_id
       LEFT JOIN users u ON d.user_id = u.user_id
       LEFT JOIN packages pkg ON p.package_id = pkg.package_id
@@ -274,8 +310,8 @@ async function processPrescription(req, res) {
       return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access prescription from another branch'));
     }
 
-    // Gating check: PRO completion required for consultation prescriptions; package prescriptions are immediately eligible
-    if (rx.appointment_status !== 'pro_completed' && !rx.package_id) {
+    // Gating check: PRO completion required for consultation prescriptions; completed/already-dispensed/package prescriptions remain viewable
+    if (!['pro_completed', 'completed'].includes(rx.appointment_status) && !rx.package_id && !['dispensed', 'partially_dispensed'].includes(rx.pharmacy_status)) {
       return res.status(403).json(formatResponse(false, null, 'Forbidden: Prescription cannot be processed prior to PRO completed status'));
     }
 
@@ -323,9 +359,11 @@ async function processPrescription(req, res) {
       ORDER BY pi.id ASC
     `, [rxId]);
 
+    const rxContact = sanitizeBranchContact(rx);
     return res.json(formatResponse(true, {
       prescription: {
         ...rx,
+        ...rxContact,
         payment_status: resolvedPaymentStatus,
         due_amount: dueAmount,
         paid_amount: paidAmount
@@ -794,11 +832,19 @@ async function completeDispensing(req, res) {
       return res.status(400).json(formatResponse(false, null, 'Cannot dispense a cancelled prescription'));
     }
 
-    const allRxItems = await client.query(`SELECT * FROM prescription_items WHERE prescription_id = $1 ORDER BY id ASC`, [rxId]);
+    const allRxItems = await client.query(`
+      SELECT pi.*, mm.medicine_name, mm.strength as potency, mm.unit
+      FROM prescription_items pi
+      JOIN medicine_master mm ON pi.medicine_id = mm.id
+      WHERE pi.prescription_id = $1
+      ORDER BY pi.id ASC
+    `, [rxId]);
     if (allRxItems.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(400).json(formatResponse(false, null, 'No items found on prescription'));
     }
+
+    const itemMetaById = new Map(allRxItems.rows.map(r => [r.id, r]));
 
     const itemsToProcess = items || allRxItems.rows
       .filter(i => !['dispensed', 'unavailable', 'on_hold', 'clarification_requested'].includes(i.dispense_status))
@@ -816,11 +862,13 @@ async function completeDispensing(req, res) {
     }
 
     let dispensedCount = 0;
+    const roundItemsSnapshot = [];
 
     for (const it of itemsToProcess) {
       const itemRowRes = await client.query(`SELECT * FROM prescription_items WHERE id = $1 AND prescription_id = $2 FOR UPDATE`, [it.item_id, rxId]);
       if (itemRowRes.rows.length === 0) continue;
       const itemRow = itemRowRes.rows[0];
+      const itemMeta = itemMetaById.get(itemRow.id) || {};
 
       // Skip already fully dispensed item
       if (itemRow.dispense_status === 'dispensed') {
@@ -880,6 +928,22 @@ async function completeDispensing(req, res) {
             WHERE id = $5
           `, [newDispensedQty, finalStatus, autoBatch.id, req.user.user_id, itemRow.id]);
 
+          roundItemsSnapshot.push({
+            item_id: itemRow.id,
+            medicine_id: itemRow.medicine_id,
+            medicine_name: itemMeta.medicine_name || null,
+            potency: itemMeta.potency || null,
+            dosage: itemRow.dosage || null,
+            frequency: itemRow.frequency || null,
+            duration_days: itemRow.duration_days || null,
+            prescribed_qty: itemRow.quantity,
+            dispensed_qty: dQty,
+            cumulative_dispensed_qty: newDispensedQty,
+            batch_number: autoBatch.batch_number || null,
+            expiry_date: autoBatch.expiry_date || null,
+            item_status: finalStatus
+          });
+
           dispensedCount++;
           continue;
         }
@@ -899,6 +963,7 @@ async function completeDispensing(req, res) {
 
         let remainingToDeduct = dQty;
         const primaryBatchId = multiBatchesRes.rows[0].id;
+        const finalStatusMulti = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
 
         for (const mBatch of multiBatchesRes.rows) {
           if (remainingToDeduct <= 0) break;
@@ -916,17 +981,32 @@ async function completeDispensing(req, res) {
             ) VALUES ($1, 'out', $2, $3, $4, $5, $6)
           `, [itemRow.medicine_id, -deductFromThis, mBatch.batch_number, `Rx #${rxId}`, req.user.user_id, branchId]);
 
+          roundItemsSnapshot.push({
+            item_id: itemRow.id,
+            medicine_id: itemRow.medicine_id,
+            medicine_name: itemMeta.medicine_name || null,
+            potency: itemMeta.potency || null,
+            dosage: itemRow.dosage || null,
+            frequency: itemRow.frequency || null,
+            duration_days: itemRow.duration_days || null,
+            prescribed_qty: itemRow.quantity,
+            dispensed_qty: deductFromThis,
+            cumulative_dispensed_qty: newDispensedQty,
+            batch_number: mBatch.batch_number || null,
+            expiry_date: mBatch.expiry_date || null,
+            item_status: finalStatusMulti
+          });
+
           remainingToDeduct -= deductFromThis;
         }
 
-        const finalStatus = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
         await client.query(`
           UPDATE prescription_items
           SET dispensed = true, dispensed_quantity = $1, dispense_status = $2::item_dispense_status, selected_batch_id = $3,
               hold_reason = CASE WHEN $2::text = 'dispensed' THEN NULL ELSE hold_reason END,
               dispensed_at = now(), dispensed_by = $4
           WHERE id = $5
-        `, [newDispensedQty, finalStatus, primaryBatchId, req.user.user_id, itemRow.id]);
+        `, [newDispensedQty, finalStatusMulti, primaryBatchId, req.user.user_id, itemRow.id]);
 
         dispensedCount++;
         continue;
@@ -987,6 +1067,22 @@ async function completeDispensing(req, res) {
         WHERE id = $5
       `, [newDispensedQty, finalStatus, stockRow.id, req.user.user_id, itemRow.id]);
 
+      roundItemsSnapshot.push({
+        item_id: itemRow.id,
+        medicine_id: itemRow.medicine_id,
+        medicine_name: itemMeta.medicine_name || null,
+        potency: itemMeta.potency || null,
+        dosage: itemRow.dosage || null,
+        frequency: itemRow.frequency || null,
+        duration_days: itemRow.duration_days || null,
+        prescribed_qty: itemRow.quantity,
+        dispensed_qty: dQty,
+        cumulative_dispensed_qty: newDispensedQty,
+        batch_number: stockRow.batch_number || null,
+        expiry_date: stockRow.expiry_date || null,
+        item_status: finalStatus
+      });
+
       dispensedCount++;
     }
 
@@ -1005,13 +1101,34 @@ async function completeDispensing(req, res) {
 
     await client.query(`UPDATE prescriptions SET pharmacy_status = $1 WHERE id = $2`, [overallStatus, rxId]);
 
+    // Persist dispense round slip snapshot so it can be viewed & reprinted accurately at any time
+    await ensureDispenseSlipsTable(client);
+    const roundAgg = await client.query(
+      `SELECT COALESCE(MAX(round_number), 0) AS max_round FROM prescription_dispense_slips WHERE prescription_id = $1`,
+      [rxId]
+    );
+    const nextRound = parseInt(roundAgg.rows[0]?.max_round || 0, 10) + 1;
+    const slipNumber = `SLIP-RX-${rxId}-R${nextRound}`;
+    const dispUserName = req.user.full_name || req.user.username || 'Pharmacist';
+
+    const slipInsert = await client.query(
+      `INSERT INTO prescription_dispense_slips (
+         prescription_id, branch_id, round_number, slip_number,
+         dispensed_by, dispensed_by_name, pharmacy_status_after,
+         items_snapshot
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+       RETURNING *`,
+      [rxId, branchId, nextRound, slipNumber, req.user.user_id, dispUserName, overallStatus, JSON.stringify(roundItemsSnapshot)]
+    );
+
     await client.query('COMMIT');
 
-    res.locals.auditEntry = { module: 'Pharmacy Dispensing', action: 'Complete Dispensing', recordId: rxId, newValue: { status: overallStatus, items_dispensed: dispensedCount } };
+    res.locals.auditEntry = { module: 'Pharmacy Dispensing', action: 'Complete Dispensing', recordId: rxId, newValue: { status: overallStatus, items_dispensed: dispensedCount, slip_number: slipNumber } };
     return res.json(formatResponse(true, {
       prescription_id: rxId,
       pharmacy_status: overallStatus,
-      dispensed_items_count: dispensedCount
+      dispensed_items_count: dispensedCount,
+      dispense_slip: slipInsert.rows[0]
     }, overallStatus === 'dispensed'
       ? 'Prescription dispensing completed successfully'
       : 'Partial prescription dispensing completed successfully'));
@@ -3493,6 +3610,11 @@ async function getDispensingHistory(req, res) {
     `;
     const params = [];
 
+    if (req.user?.role !== 'super_admin') {
+      params.push(getEffectiveBranchId(req));
+      query += ` AND COALESCE(p.branch_id, pt.branch_id, 1) = $${params.length}`;
+    }
+
     if (prescription_id) {
       params.push(prescription_id);
       query += ` AND p.id = $${params.length}`;
@@ -3764,6 +3886,351 @@ async function dispensePrescription(req, res) {
   return completeDispensing(req, res);
 }
 
+/**
+ * Reusable saved-data endpoint returning persisted dispense slips (per-round + combined)
+ * and reconstructed legacy rounds when dispensed before prescription_dispense_slips existed.
+ */
+async function getPrescriptionDispenseSlips(req, res) {
+  try {
+    const rxId = parseInt(req.params.id, 10);
+    if (!rxId || isNaN(rxId)) {
+      return res.status(400).json(formatResponse(false, null, 'Valid prescription ID is required'));
+    }
+
+    await ensureDispenseSlipsTable(db);
+
+    const rxRes = await db.query(`
+      SELECT p.id as prescription_id, p.patient_id, p.doctor_id, p.appointment_id, p.package_id, p.created_at,
+             COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id,
+             COALESCE(p.pharmacy_status, 'pending'::pharmacy_status_enum) as pharmacy_status,
+             pt.full_name as patient_name, pt.registration_id, pt.mobile_number, pt.age, pt.gender,
+             COALESCE(u.full_name, 'Doctor') as doctor_name,
+             a.appointment_date,
+             b.bill_id, b.bill_number, b.status as bill_status, b.final_amount,
+             pkg.package_name, pkg.payment_status as package_payment_status,
+             br.branch_name, br.branch_code,
+             br.address as branch_address, br.phone_number as branch_phone, br.email as branch_email
+      FROM prescriptions p
+      LEFT JOIN appointments a ON p.appointment_id = a.appointment_id
+      JOIN patients pt ON p.patient_id = pt.patient_id
+      LEFT JOIN branches br ON COALESCE(p.branch_id, pt.branch_id, 1) = br.branch_id
+      LEFT JOIN doctors d ON p.doctor_id = d.doctor_id
+      LEFT JOIN users u ON d.user_id = u.user_id
+      LEFT JOIN packages pkg ON p.package_id = pkg.package_id
+      LEFT JOIN bills b ON p.patient_id = b.patient_id
+        AND (b.bill_type IN ('treatment', 'package') OR b.package_id = p.package_id)
+        AND COALESCE(b.status::text, '') NOT IN ('refunded', 'cancelled')
+        AND (p.appointment_id IS NULL OR b.appointment_id = p.appointment_id OR b.appointment_id IS NULL)
+      WHERE p.id = $1
+      ORDER BY b.bill_id DESC NULLS LAST
+      LIMIT 1
+    `, [rxId]);
+
+    if (rxRes.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Prescription not found'));
+    }
+
+    const rx = rxRes.rows[0];
+    if (isPharmacyCrossBranchForbidden(req, rx.resolved_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot access dispense sheet from another branch'));
+    }
+
+    let resolvedPaymentStatus = 'paid';
+    let dueAmount = 0;
+    let paidAmount = 0;
+    if (rx.package_id && rx.package_payment_status) {
+      resolvedPaymentStatus = rx.package_payment_status === 'paid' ? 'paid' : rx.package_payment_status === 'partially_paid' ? 'partially_paid' : 'pending';
+    } else if (rx.bill_id) {
+      const payRes = await db.query(`
+        SELECT
+          GREATEST(0,
+            COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = $1 AND py.status = 'success'), 0) -
+            COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = $1), 0)
+          ) as net_paid,
+          COALESCE((SELECT due_amount FROM due_patients WHERE bill_id = $1 AND due_amount > 0 AND COALESCE(status, '') != 'paid' ORDER BY id DESC LIMIT 1), 0) as open_due
+      `, [rx.bill_id]);
+      paidAmount = parseFloat(payRes.rows[0]?.net_paid || 0);
+      const finalAmt = parseFloat(rx.final_amount || 0);
+      const calcDue = Math.max(0, Number((finalAmt - paidAmount).toFixed(2)));
+      dueAmount = Math.max(calcDue, parseFloat(payRes.rows[0]?.open_due || 0));
+      if (paidAmount >= finalAmt && finalAmt > 0 && dueAmount <= 0.01) resolvedPaymentStatus = 'paid';
+      else if (paidAmount > 0 && dueAmount > 0.01) resolvedPaymentStatus = 'partially_paid';
+      else if (dueAmount > 0.01) resolvedPaymentStatus = 'due';
+    }
+
+    const hsRes = await db.query(
+      `SELECT setting_key, setting_value FROM hospital_settings WHERE setting_key IN ('hospital_address', 'hospital_phone', 'hospital_email')`
+    );
+    const settingsOverride = {};
+    hsRes.rows.forEach((r) => { settingsOverride[r.setting_key] = r.setting_value; });
+    const contact = sanitizeBranchContact(rx, settingsOverride);
+
+    const slipsRes = await db.query(
+      `SELECT * FROM prescription_dispense_slips WHERE prescription_id = $1 ORDER BY round_number ASC, id ASC`,
+      [rxId]
+    );
+
+    let slips = slipsRes.rows;
+
+    // Fallback reconstruction for legacy dispenses saved prior to prescription_dispense_slips table
+    if (slips.length === 0 && ['dispensed', 'partially_dispensed'].includes(rx.pharmacy_status)) {
+      const itemsRes = await db.query(`
+        SELECT pi.*, mm.medicine_name, mm.strength as potency,
+               ms.batch_number as selected_batch_number, ms.expiry_date as selected_expiry_date,
+               COALESCE(du.full_name, du.username) as item_dispensed_by_name
+        FROM prescription_items pi
+        JOIN medicine_master mm ON pi.medicine_id = mm.id
+        LEFT JOIN medicine_stock ms ON pi.selected_batch_id = ms.id
+        LEFT JOIN users du ON pi.dispensed_by = du.user_id
+        WHERE pi.prescription_id = $1
+        ORDER BY pi.id ASC
+      `, [rxId]);
+
+      const txRes = await db.query(`
+        SELECT st.*, mm.medicine_name, mm.strength as potency,
+               COALESCE(u.full_name, u.username) as performed_by_name,
+               (SELECT ms.expiry_date FROM medicine_stock ms
+                WHERE ms.medicine_id = st.medicine_id AND ms.batch_number = st.batch_number AND ms.branch_id = st.branch_id
+                ORDER BY ms.id DESC LIMIT 1) as expiry_date
+        FROM stock_transactions st
+        JOIN medicine_master mm ON st.medicine_id = mm.id
+        LEFT JOIN users u ON st.performed_by = u.user_id
+        WHERE st.reference = $1 AND st.transaction_type = 'out' AND st.branch_id = $2
+        ORDER BY st.created_at ASC, st.id ASC
+      `, [`Rx #${rxId}`, rx.resolved_branch_id]);
+
+      const itemByMed = new Map();
+      itemsRes.rows.forEach((it) => {
+        if (!itemByMed.has(it.medicine_id)) itemByMed.set(it.medicine_id, it);
+      });
+
+      if (txRes.rows.length > 0) {
+        // Group consecutive transactions within 2 minutes by same performer into historical rounds
+        const groups = [];
+        for (const tx of txRes.rows) {
+          const txTs = new Date(tx.created_at).getTime();
+          const lastGroup = groups[groups.length - 1];
+          if (
+            lastGroup &&
+            lastGroup.performed_by === tx.performed_by &&
+            Math.abs(txTs - lastGroup.lastTs) <= 120000
+          ) {
+            lastGroup.rows.push(tx);
+            lastGroup.lastTs = txTs;
+          } else {
+            groups.push({
+              performed_by: tx.performed_by,
+              performed_by_name: tx.performed_by_name || null,
+              dispensed_at: tx.created_at,
+              lastTs: txTs,
+              rows: [tx]
+            });
+          }
+        }
+
+        slips = groups.map((grp, idx) => ({
+          id: null,
+          is_historical_reconstructed: true,
+          prescription_id: rxId,
+          branch_id: rx.resolved_branch_id,
+          round_number: idx + 1,
+          slip_number: `SLIP-RX-${rxId}-R${idx + 1}`,
+          dispensed_by: grp.performed_by,
+          dispensed_by_name: grp.performed_by_name || null,
+          dispensed_at: grp.dispensed_at,
+          pharmacy_status_after: rx.pharmacy_status,
+          print_count: 1,
+          first_printed_at: grp.dispensed_at,
+          last_printed_at: grp.dispensed_at,
+          items_snapshot: grp.rows.map((tx) => {
+            const matchedItem = itemByMed.get(tx.medicine_id);
+            return {
+              item_id: matchedItem?.id || null,
+              medicine_id: tx.medicine_id,
+              medicine_name: tx.medicine_name || matchedItem?.medicine_name || null,
+              potency: tx.potency || matchedItem?.potency || null,
+              dosage: matchedItem?.dosage || null,
+              frequency: matchedItem?.frequency || null,
+              duration_days: matchedItem?.duration_days || null,
+              prescribed_qty: matchedItem?.quantity || null,
+              dispensed_qty: Math.abs(parseInt(tx.quantity || 0, 10)),
+              cumulative_dispensed_qty: matchedItem?.dispensed_quantity || Math.abs(parseInt(tx.quantity || 0, 10)),
+              batch_number: tx.batch_number || null,
+              expiry_date: tx.expiry_date || matchedItem?.selected_expiry_date || null,
+              item_status: matchedItem?.dispense_status || 'dispensed'
+            };
+          })
+        }));
+      } else {
+        const dispensedItems = itemsRes.rows.filter(
+          (i) => i.dispensed || ['dispensed', 'partially_dispensed'].includes(i.dispense_status)
+        );
+        if (dispensedItems.length > 0) {
+          const firstWithTime = dispensedItems.find((i) => i.dispensed_at) || dispensedItems[0];
+          slips = [{
+            id: null,
+            is_historical_reconstructed: true,
+            prescription_id: rxId,
+            branch_id: rx.resolved_branch_id,
+            round_number: 1,
+            slip_number: `SLIP-RX-${rxId}-R1`,
+            dispensed_by: firstWithTime?.dispensed_by || null,
+            dispensed_by_name: firstWithTime?.item_dispensed_by_name || null,
+            dispensed_at: firstWithTime?.dispensed_at || rx.created_at,
+            pharmacy_status_after: rx.pharmacy_status,
+            print_count: 1,
+            first_printed_at: firstWithTime?.dispensed_at || rx.created_at,
+            last_printed_at: firstWithTime?.dispensed_at || rx.created_at,
+            items_snapshot: dispensedItems.map((it) => ({
+              item_id: it.id,
+              medicine_id: it.medicine_id,
+              medicine_name: it.medicine_name || null,
+              potency: it.potency || null,
+              dosage: it.dosage || null,
+              frequency: it.frequency || null,
+              duration_days: it.duration_days || null,
+              prescribed_qty: it.quantity || null,
+              dispensed_qty: it.dispensed_quantity ?? it.quantity ?? null,
+              cumulative_dispensed_qty: it.dispensed_quantity ?? it.quantity ?? null,
+              batch_number: it.selected_batch_number || null,
+              expiry_date: it.selected_expiry_date || null,
+              item_status: it.dispense_status || 'dispensed'
+            }))
+          }];
+        }
+      }
+    }
+
+    const combinedItems = [];
+    slips.forEach((slip) => {
+      const arr = Array.isArray(slip.items_snapshot) ? slip.items_snapshot : [];
+      arr.forEach((it) => {
+        combinedItems.push({ ...it, round_number: slip.round_number });
+      });
+    });
+
+    return res.json(formatResponse(true, {
+      prescription: {
+        prescription_id: rx.prescription_id,
+        patient_id: rx.patient_id,
+        patient_name: rx.patient_name,
+        registration_id: rx.registration_id,
+        mobile_number: rx.mobile_number,
+        age: rx.age,
+        gender: rx.gender,
+        doctor_name: rx.doctor_name,
+        pharmacy_status: rx.pharmacy_status,
+        created_at: rx.created_at,
+        appointment_date: rx.appointment_date,
+        payment_status: resolvedPaymentStatus,
+        paid_amount: paidAmount,
+        due_amount: dueAmount,
+        ...contact
+      },
+      slips,
+      combined_items: combinedItems,
+      has_dispense_history: slips.length > 0
+    }, 'Dispense sheets retrieved successfully'));
+  } catch (err) {
+    console.error('getPrescriptionDispenseSlips error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+/**
+ * Tracks original print vs reprint ("DUPLICATE COPY / REPRINT") and logs to System Mutation Logs.
+ */
+async function recordDispenseSlipPrint(req, res) {
+  try {
+    const rxId = parseInt(req.params.id, 10);
+    if (!rxId || isNaN(rxId)) {
+      return res.status(400).json(formatResponse(false, null, 'Valid prescription ID is required'));
+    }
+
+    await ensureDispenseSlipsTable(db);
+
+    const rxRes = await db.query(
+      `SELECT p.id, COALESCE(p.branch_id, pt.branch_id, 1) as resolved_branch_id
+       FROM prescriptions p
+       JOIN patients pt ON p.patient_id = pt.patient_id
+       WHERE p.id = $1`,
+      [rxId]
+    );
+    if (rxRes.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Prescription not found'));
+    }
+    if (isPharmacyCrossBranchForbidden(req, rxRes.rows[0].resolved_branch_id)) {
+      return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot print dispense sheet from another branch'));
+    }
+
+    const { slip_id, round_number, is_reprint } = req.body || {};
+    let updatedSlip = null;
+    let wasReprint = Boolean(is_reprint);
+
+    let targetSlipId = slip_id ? parseInt(slip_id, 10) : null;
+    if (!targetSlipId && round_number) {
+      const findRes = await db.query(
+        `SELECT id FROM prescription_dispense_slips WHERE prescription_id = $1 AND round_number = $2 ORDER BY id DESC LIMIT 1`,
+        [rxId, parseInt(round_number, 10)]
+      );
+      targetSlipId = findRes.rows[0]?.id || null;
+    }
+    if (!targetSlipId && !round_number) {
+      const findLatest = await db.query(
+        `SELECT id FROM prescription_dispense_slips WHERE prescription_id = $1 ORDER BY round_number DESC, id DESC LIMIT 1`,
+        [rxId]
+      );
+      targetSlipId = findLatest.rows[0]?.id || null;
+    }
+
+    if (targetSlipId) {
+      const preRes = await db.query(`SELECT print_count FROM prescription_dispense_slips WHERE id = $1 AND prescription_id = $2`, [targetSlipId, rxId]);
+      if (preRes.rows.length > 0) {
+        const prevCount = parseInt(preRes.rows[0].print_count || 0, 10);
+        wasReprint = prevCount >= 1 || Boolean(is_reprint);
+        const upd = await db.query(
+          `UPDATE prescription_dispense_slips
+           SET print_count = print_count + 1,
+               first_printed_at = COALESCE(first_printed_at, now()),
+               last_printed_at = now()
+           WHERE id = $1 AND prescription_id = $2
+           RETURNING *`,
+          [targetSlipId, rxId]
+        );
+        updatedSlip = upd.rows[0] || null;
+      }
+    } else {
+      wasReprint = true;
+    }
+
+    const printedAt = new Date().toISOString();
+    res.locals.auditEntry = {
+      module: 'Pharmacy Dispensing',
+      action: wasReprint ? 'Reprint Dispense Sheet' : 'Print Dispense Sheet',
+      recordId: rxId,
+      newValue: {
+        prescription_id: rxId,
+        slip_id: updatedSlip?.id || null,
+        slip_number: updatedSlip?.slip_number || `SLIP-RX-${rxId}-R${round_number || 1}`,
+        is_duplicate_reprint: wasReprint,
+        print_count: updatedSlip?.print_count ?? null,
+        printed_by: req.user.user_id,
+        printed_at: printedAt
+      }
+    };
+
+    return res.json(formatResponse(true, {
+      prescription_id: rxId,
+      slip: updatedSlip,
+      is_duplicate_reprint: wasReprint,
+      printed_at: printedAt
+    }, wasReprint ? 'Reprint logged successfully' : 'Original print logged successfully'));
+  } catch (err) {
+    console.error('recordDispenseSlipPrint error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
 module.exports = {
   blockClinicalModification,
   blockProhibitedAction,
@@ -3811,5 +4278,7 @@ module.exports = {
   getProfile,
   updateProfile,
   createPrescription,
-  dispensePrescription
+  dispensePrescription,
+  getPrescriptionDispenseSlips,
+  recordDispenseSlipPrint
 };

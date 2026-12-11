@@ -5,16 +5,24 @@ ALTER TABLE branches ADD COLUMN IF NOT EXISTS email VARCHAR(255);
 
 BEGIN;
 
--- 1. Update ONLY the Karimnagar branch (by branch_code or branch_name)
+-- 1. Update ONLY the Karimnagar / primary branch when matching KRM001/KNR001 or still holding legacy placeholder strings on branch 1
 UPDATE branches
 SET
+  branch_name = CASE WHEN LOWER(COALESCE(branch_name, '')) LIKE '%hyderabad%' AND branch_id = 1 THEN 'Karimnagar Main Branch' ELSE branch_name END,
   address = '# 6-6-576, Near Mancherial Chowrastha, Near Civil Hospital, Opp. Vasudeva Hospital, Karimnagar, Telangana - 505 001.',
   phone_number = '+91 70366 70881 / 70366 70887',
   email = 'doctor@wecarehomeopathy.com',
   updated_at = NOW()
 WHERE
   UPPER(COALESCE(branch_code, '')) IN ('KRM001', 'KNR001')
-  OR LOWER(COALESCE(branch_name, '')) LIKE '%karimnagar%';
+  OR LOWER(COALESCE(branch_name, '')) LIKE '%karimnagar%'
+  OR (
+    branch_id = 1
+    AND (
+      LOWER(TRIM(COALESCE(address, ''))) IN ('', 'hyderabad, telangana', 'hyderabad')
+      OR TRIM(COALESCE(phone_number, '')) IN ('', '9876543210')
+    )
+  );
 
 -- 2. Sync official hospital_settings keys
 INSERT INTO hospital_settings (setting_key, setting_value)

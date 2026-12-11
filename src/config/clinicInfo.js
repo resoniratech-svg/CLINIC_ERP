@@ -54,8 +54,75 @@ function formatBranchHeader(branchName) {
   return (cleaned || raw).toUpperCase();
 }
 
+const PLACEHOLDER_ADDRESSES = new Set([
+  'hyderabad, telangana',
+  'hyderabad',
+  'clinic address',
+  'n/a',
+  '-'
+]);
+
+const PLACEHOLDER_PHONES = new Set([
+  '9876543210',
+  '+91 9876543210',
+  '+919876543210',
+  '0000000000',
+  '1234567890',
+  '-'
+]);
+
+function isPlaceholderAddress(val) {
+  const s = String(val || '').trim().toLowerCase();
+  return !s || PLACEHOLDER_ADDRESSES.has(s);
+}
+
+function isPlaceholderPhone(val) {
+  const s = String(val || '').trim().toLowerCase();
+  return !s || PLACEHOLDER_PHONES.has(s);
+}
+
+/**
+ * Resolves authoritative clinic contact fields for a branch or settings record,
+ * rejecting legacy placeholder values ("Hyderabad, Telangana", "9876543210") so
+ * receipts, slips, and headers always display valid branch contact details.
+ */
+function sanitizeBranchContact(row = {}, settingsOverride = {}) {
+  const rawName = row.branch_name || settingsOverride.branch_name || '';
+  const rawAddr = row.branch_address ?? row.address;
+  const rawPhone = row.branch_phone ?? row.phone_number ?? row.phone;
+  const rawEmail = row.branch_email ?? row.email;
+
+  const branchName = !rawName || /^hyderabad\s+main\s+branch$/i.test(String(rawName).trim())
+    ? CLINIC_INFO.defaultBranchName
+    : String(rawName).trim();
+
+  const overrideAddr = !isPlaceholderAddress(settingsOverride.hospital_address)
+    ? String(settingsOverride.hospital_address).trim()
+    : CLINIC_INFO.fullAddress;
+  const overridePhone = !isPlaceholderPhone(settingsOverride.hospital_phone)
+    ? String(settingsOverride.hospital_phone).trim()
+    : CLINIC_INFO.phoneDisplay;
+  const overrideEmail = String(settingsOverride.hospital_email || '').trim() || CLINIC_INFO.email;
+
+  const resolvedAddress = isPlaceholderAddress(rawAddr) ? overrideAddr : String(rawAddr).trim();
+  const resolvedPhone = isPlaceholderPhone(rawPhone) ? overridePhone : String(rawPhone).trim();
+  const resolvedEmail = (!rawEmail || /^admin@hospital\.com$/i.test(String(rawEmail).trim()))
+    ? overrideEmail
+    : String(rawEmail).trim();
+
+  return {
+    branch_name: branchName,
+    branch_address: resolvedAddress,
+    branch_phone: resolvedPhone,
+    branch_email: resolvedEmail
+  };
+}
+
 module.exports = {
   CLINIC_INFO,
   PAYMENT_RECEIPT_TERMS,
-  formatBranchHeader
+  formatBranchHeader,
+  isPlaceholderAddress,
+  isPlaceholderPhone,
+  sanitizeBranchContact
 };

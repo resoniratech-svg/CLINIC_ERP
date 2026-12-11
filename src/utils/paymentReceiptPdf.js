@@ -1,6 +1,11 @@
 const fs = require('fs');
 const path = require('path');
-const { CLINIC_INFO, PAYMENT_RECEIPT_TERMS, formatBranchHeader } = require('../config/clinicInfo');
+const {
+  CLINIC_INFO,
+  PAYMENT_RECEIPT_TERMS,
+  formatBranchHeader,
+  sanitizeBranchContact
+} = require('../config/clinicInfo');
 
 let CachedPDFDocument = null;
 function getPDFDocument() {
@@ -141,10 +146,16 @@ function buildPaymentReceiptPdfBuffer(receipt) {
     const textBlockLeft = left + logoBoxWidth + 6;
     const textBlockWidth = contentWidth - logoBoxWidth - 6;
 
-    const branchHeader = formatBranchHeader(receipt.branchName);
-    const branchAddress = safeStr(receipt.branchAddress, CLINIC_INFO.fullAddress);
-    const branchPhone = safeStr(receipt.branchPhone, CLINIC_INFO.phoneDisplay);
-    const branchEmail = safeStr(receipt.branchEmail, CLINIC_INFO.email);
+    const sanitizedContact = sanitizeBranchContact({
+      branch_name: receipt.branchName,
+      branch_address: receipt.branchAddress,
+      branch_phone: receipt.branchPhone,
+      branch_email: receipt.branchEmail
+    });
+    const branchHeader = formatBranchHeader(receipt.branchName || sanitizedContact.branch_name);
+    const branchAddress = sanitizedContact.branch_address;
+    const branchPhone = sanitizedContact.branch_phone;
+    const branchEmail = sanitizedContact.branch_email;
 
     let hy = headerTop + 2;
     doc.font('Times-Bold').fontSize(17.5).fillColor('#000000');
@@ -156,7 +167,7 @@ function buildPaymentReceiptPdfBuffer(receipt) {
     hy = doc.y + 3;
 
     doc.font('Times-Roman').fontSize(8.5).fillColor('#000000');
-    if (!receipt.branchAddress) {
+    if (branchAddress === CLINIC_INFO.fullAddress) {
       doc.text(CLINIC_INFO.addressLine1, textBlockLeft, hy, { width: textBlockWidth, align: 'center', lineGap: 1 });
       hy = doc.y + 0.5;
       doc.text(CLINIC_INFO.addressLine2, textBlockLeft, hy, { width: textBlockWidth, align: 'center', lineGap: 1 });
