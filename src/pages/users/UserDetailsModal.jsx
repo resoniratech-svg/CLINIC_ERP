@@ -71,12 +71,58 @@ export const UserDetailsModal = ({ isOpen, onClose, userId }) => {
               </span>
             </div>
             <div>
+              <span className="text-slate-400 text-[11px] block">Qualification</span>
+              <span className="font-semibold text-slate-800">{user.qualification || user.doctor_details?.qualification || 'N/A'}</span>
+            </div>
+            <div>
               <span className="text-slate-400 text-[11px] block">Last Login</span>
               <span className="font-semibold text-slate-800">
                 {user.last_login_at ? new Date(user.last_login_at).toLocaleString() : 'Never'}
               </span>
             </div>
           </div>
+
+          {user.role !== 'super_admin' && (
+            <div className="p-4 bg-white rounded-2xl border border-slate-200 space-y-3">
+              <h4 className="font-bold text-slate-800 uppercase text-[11px]">Address & Family Details</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Permanent Address</span>
+                  <span className="font-semibold text-slate-800 whitespace-pre-line">{user.permanent_address || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Current Address</span>
+                  <span className="font-semibold text-slate-800 whitespace-pre-line">{user.current_address || 'N/A'}</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Responsible Person Name</span>
+                  <span className="font-semibold text-slate-800">{user.responsible_person_name || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Responsible Person Number</span>
+                  <span className="font-semibold text-slate-800">{user.responsible_person_number || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Responsible Person Relation</span>
+                  <span className="font-semibold text-slate-800">{user.responsible_person_relation || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Responsible Person Occupation</span>
+                  <span className="font-semibold text-slate-800">{user.responsible_person_occupation || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Father Occupation</span>
+                  <span className="font-semibold text-slate-800">{user.father_occupation || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Mother Occupation</span>
+                  <span className="font-semibold text-slate-800">{user.mother_occupation || 'N/A'}</span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Role specific info */}
           {user.doctor_details && (

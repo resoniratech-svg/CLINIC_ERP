@@ -14,6 +14,15 @@ const getInitialFormData = () => ({
   email: '',
   gender: 'male',
   date_of_joining: new Date().toISOString().split('T')[0],
+  qualification: '',
+  permanent_address: '',
+  current_address: '',
+  responsible_person_name: '',
+  responsible_person_number: '',
+  responsible_person_relation: '',
+  responsible_person_occupation: '',
+  father_occupation: '',
+  mother_occupation: '',
   username: '',
   password: '',
   department: 'Front Desk',
@@ -26,6 +35,8 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
   const [role, setRole] = useState('receptionist');
   const [formData, setFormData] = useState(getInitialFormData());
   const [mobileError, setMobileError] = useState('');
+  const [responsibleMobileError, setResponsibleMobileError] = useState('');
+  const [isCustomRelation, setIsCustomRelation] = useState(false);
 
   // Role-specific sub-states
   const [receptionistPerms, setReceptionistPerms] = useState({
@@ -43,7 +54,6 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
   });
 
   const [doctorDetails, setDoctorDetails] = useState({
-    qualification: 'MBBS, MD',
     specialization: 'Homeopathy Specialist',
     medical_registration_number: '',
     experience_years: 5,
@@ -103,6 +113,8 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
     setRole('receptionist');
     setFormData(getInitialFormData());
     setMobileError('');
+    setResponsibleMobileError('');
+    setIsCustomRelation(false);
     setReceptionistPerms({
       registration: true,
       enquiry: true,
@@ -117,7 +129,6 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
       coupon_management: false,
     });
     setDoctorDetails({
-      qualification: 'MBBS, MD',
       specialization: 'Homeopathy Specialist',
       medical_registration_number: '',
       experience_years: 5,
@@ -213,10 +224,26 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
       return;
     }
 
+    const trimmedRespNumber = formData.responsible_person_number.trim();
+    if (trimmedRespNumber && !isValidMobile(trimmedRespNumber)) {
+      setResponsibleMobileError('Responsible person number must be exactly 10 digits');
+      showToast('Responsible person number must be exactly 10 digits', 'error');
+      return;
+    }
+
     setLoading(true);
     try {
       const payload = {
         ...formData,
+        qualification: formData.qualification.trim() || null,
+        permanent_address: formData.permanent_address.trim() || null,
+        current_address: formData.current_address.trim() || null,
+        responsible_person_name: formData.responsible_person_name.trim() || null,
+        responsible_person_number: trimmedRespNumber || null,
+        responsible_person_relation: formData.responsible_person_relation.trim() || null,
+        responsible_person_occupation: formData.responsible_person_occupation.trim() || null,
+        father_occupation: formData.father_occupation.trim() || null,
+        mother_occupation: formData.mother_occupation.trim() || null,
         role,
         branch_id: 1, // Single branch
       };
@@ -224,7 +251,10 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
       if (role === 'receptionist') {
         payload.permissions = receptionistPerms;
       } else if (role === 'doctor') {
-        payload.doctor_details = doctorDetails;
+        payload.doctor_details = {
+          ...doctorDetails,
+          qualification: formData.qualification.trim() || null,
+        };
         payload.permissions = doctorPerms;
       } else if (role === 'pro_manager') {
         payload.permissions = proPerms;
@@ -355,7 +385,145 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
               />
             </div>
+
+            {['receptionist', 'doctor', 'pro_manager', 'executive', 'pharmacy'].includes(role) && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Qualification</label>
+                <input
+                  type="text"
+                  placeholder={role === 'doctor' ? 'e.g. BHMS, MD' : 'e.g. B.Sc, MBA, D.Pharm'}
+                  value={formData.qualification}
+                  onChange={(e) => setFormData({ ...formData, qualification: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
           </div>
+
+          {['receptionist', 'doctor', 'pro_manager', 'executive', 'pharmacy'].includes(role) && (
+            <div className="pt-3 border-t border-slate-200/70 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Permanent Address</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Enter permanent address"
+                    value={formData.permanent_address}
+                    onChange={(e) => setFormData({ ...formData, permanent_address: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Current Address</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Enter current address"
+                    value={formData.current_address}
+                    onChange={(e) => setFormData({ ...formData, current_address: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Suresh Kumar"
+                    value={formData.responsible_person_name}
+                    onChange={(e) => setFormData({ ...formData, responsible_person_name: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Number</label>
+                  <MobileInput
+                    name="responsible_person_number"
+                    placeholder="9876543210"
+                    value={formData.responsible_person_number}
+                    onChange={(e) => {
+                      setFormData({ ...formData, responsible_person_number: e.target.value });
+                      if (responsibleMobileError && (!e.target.value || isValidMobile(e.target.value))) {
+                        setResponsibleMobileError('');
+                      }
+                    }}
+                    error={responsibleMobileError}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Relation</label>
+                  <select
+                    value={isCustomRelation ? 'Custom' : formData.responsible_person_relation}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'Custom') {
+                        setIsCustomRelation(true);
+                        setFormData({ ...formData, responsible_person_relation: '' });
+                      } else {
+                        setIsCustomRelation(false);
+                        setFormData({ ...formData, responsible_person_relation: val });
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  >
+                    <option value="">Select relation</option>
+                    <option value="Father">Father</option>
+                    <option value="Mother">Mother</option>
+                    <option value="Spouse">Spouse</option>
+                    <option value="Guardian">Guardian</option>
+                    <option value="Other">Other</option>
+                    <option value="Custom">Custom</option>
+                  </select>
+                  {isCustomRelation && (
+                    <input
+                      type="text"
+                      placeholder="Enter custom relation"
+                      value={formData.responsible_person_relation}
+                      onChange={(e) => setFormData({ ...formData, responsible_person_relation: e.target.value })}
+                      className="mt-2 w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Occupation</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Business / Teacher"
+                    value={formData.responsible_person_occupation}
+                    onChange={(e) => setFormData({ ...formData, responsible_person_occupation: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Father Occupation</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Business / Farmer"
+                    value={formData.father_occupation}
+                    onChange={(e) => setFormData({ ...formData, father_occupation: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Mother Occupation</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Homemaker / Teacher"
+                    value={formData.mother_occupation}
+                    onChange={(e) => setFormData({ ...formData, mother_occupation: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Section: Organization & Credentials */}
@@ -462,15 +630,7 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
                   ))}
                 </datalist>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Qualification</label>
-                <input
-                  type="text"
-                  value={doctorDetails.qualification}
-                  onChange={(e) => setDoctorDetails({ ...doctorDetails, qualification: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
+
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">Medical Reg Number</label>
                 <input

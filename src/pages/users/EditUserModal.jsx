@@ -74,6 +74,8 @@ const EMPTY_DOCTOR_PERMS = {
   coupon_management: false,
 };
 
+const PRESET_RELATIONS = ['Father', 'Mother', 'Spouse', 'Guardian', 'Other'];
+
 /**
  * Generic normalizer for extracting boolean permission states from backend shapes
  */
@@ -95,6 +97,15 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
     mobile_number: '',
     email: '',
     gender: 'male',
+    qualification: '',
+    permanent_address: '',
+    current_address: '',
+    responsible_person_name: '',
+    responsible_person_number: '',
+    responsible_person_relation: '',
+    responsible_person_occupation: '',
+    father_occupation: '',
+    mother_occupation: '',
     department: '',
     designation: '',
     status: 'active',
@@ -108,6 +119,8 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
   const [loading, setLoading] = useState(false);
   const [departmentsList, setDepartmentsList] = useState([]);
   const [mobileError, setMobileError] = useState('');
+  const [responsibleMobileError, setResponsibleMobileError] = useState('');
+  const [isCustomRelation, setIsCustomRelation] = useState(false);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -125,11 +138,22 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         mobile_number: '',
         email: '',
         gender: 'male',
+        qualification: '',
+        permanent_address: '',
+        current_address: '',
+        responsible_person_name: '',
+        responsible_person_number: '',
+        responsible_person_relation: '',
+        responsible_person_occupation: '',
+        father_occupation: '',
+        mother_occupation: '',
         department: '',
         designation: '',
         status: 'active',
       });
       setMobileError('');
+      setResponsibleMobileError('');
+      setIsCustomRelation(false);
       setReceptionistPerms({ ...EMPTY_RECEPTIONIST_PERMS });
       setProPerms({ ...EMPTY_PRO_PERMS });
       setDoctorPerms({ ...EMPTY_DOCTOR_PERMS });
@@ -143,15 +167,26 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
       mobile_number: user.mobile_number || '',
       email: user.email || '',
       gender: user.gender || 'male',
+      qualification: user.qualification || '',
+      permanent_address: user.permanent_address || '',
+      current_address: user.current_address || '',
+      responsible_person_name: user.responsible_person_name || '',
+      responsible_person_number: user.responsible_person_number || '',
+      responsible_person_relation: user.responsible_person_relation || '',
+      responsible_person_occupation: user.responsible_person_occupation || '',
+      father_occupation: user.father_occupation || '',
+      mother_occupation: user.mother_occupation || '',
       department: user.department || '',
       designation: user.designation || '',
       status: user.status || 'active',
     });
+    setIsCustomRelation(
+      Boolean(user.responsible_person_relation && !PRESET_RELATIONS.includes(user.responsible_person_relation))
+    );
 
     const isPermRole = ['receptionist', 'pro_manager', 'doctor'].includes(user.role);
 
     if (isPermRole) {
-      // Step A: Immediately apply permissions from user prop if present
       if (user.permissions && typeof user.permissions === 'object') {
         if (user.role === 'receptionist') setReceptionistPerms(normalizePermissions(user.permissions, EMPTY_RECEPTIONIST_PERMS));
         if (user.role === 'pro_manager') setProPerms(normalizePermissions(user.permissions, EMPTY_PRO_PERMS));
@@ -161,49 +196,62 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         setProPerms({ ...EMPTY_PRO_PERMS });
         setDoctorPerms({ ...EMPTY_DOCTOR_PERMS });
       }
-
-      // Step B: Asynchronously fetch latest authoritative permissions from backend
       setPermissionsLoading(true);
-      let isMounted = true;
-
-      usersApi.getUserById(user.user_id)
-        .then((res) => {
-          if (!isMounted) return;
-          if (res?.success && res.data) {
-            const fetchedUser = res.data;
-            setFormData((prev) => ({
-              ...prev,
-              full_name: fetchedUser.full_name || prev.full_name,
-              mobile_number: fetchedUser.mobile_number || prev.mobile_number,
-              email: fetchedUser.email !== undefined ? (fetchedUser.email || '') : prev.email,
-              gender: fetchedUser.gender || prev.gender,
-              department: fetchedUser.department || prev.department,
-              designation: fetchedUser.designation || prev.designation,
-              status: fetchedUser.status || prev.status,
-            }));
-
-            if (user.role === 'receptionist') {
-              setReceptionistPerms(normalizePermissions(fetchedUser.permissions, EMPTY_RECEPTIONIST_PERMS));
-            } else if (user.role === 'pro_manager') {
-              setProPerms(normalizePermissions(fetchedUser.permissions, EMPTY_PRO_PERMS));
-            } else if (user.role === 'doctor') {
-              setDoctorPerms(normalizePermissions(fetchedUser.permissions, EMPTY_DOCTOR_PERMS));
-            }
-          }
-        })
-        .catch((err) => {
-          console.error('Failed to load fresh user permissions in EditUserModal:', err);
-        })
-        .finally(() => {
-          if (isMounted) setPermissionsLoading(false);
-        });
-
-      return () => {
-        isMounted = false;
-      };
     } else {
       setPermissionsLoading(false);
     }
+
+    let isMounted = true;
+    usersApi.getUserById(user.user_id)
+      .then((res) => {
+        if (!isMounted) return;
+        if (res?.success && res.data) {
+          const fetchedUser = res.data;
+          setFormData((prev) => ({
+            ...prev,
+            full_name: fetchedUser.full_name || prev.full_name,
+            mobile_number: fetchedUser.mobile_number || prev.mobile_number,
+            email: fetchedUser.email !== undefined ? (fetchedUser.email || '') : prev.email,
+            gender: fetchedUser.gender || prev.gender,
+            qualification: fetchedUser.qualification !== undefined ? (fetchedUser.qualification || '') : prev.qualification,
+            permanent_address: fetchedUser.permanent_address !== undefined ? (fetchedUser.permanent_address || '') : prev.permanent_address,
+            current_address: fetchedUser.current_address !== undefined ? (fetchedUser.current_address || '') : prev.current_address,
+            responsible_person_name: fetchedUser.responsible_person_name !== undefined ? (fetchedUser.responsible_person_name || '') : prev.responsible_person_name,
+            responsible_person_number: fetchedUser.responsible_person_number !== undefined ? (fetchedUser.responsible_person_number || '') : prev.responsible_person_number,
+            responsible_person_relation: fetchedUser.responsible_person_relation !== undefined ? (fetchedUser.responsible_person_relation || '') : prev.responsible_person_relation,
+            responsible_person_occupation: fetchedUser.responsible_person_occupation !== undefined ? (fetchedUser.responsible_person_occupation || '') : prev.responsible_person_occupation,
+            father_occupation: fetchedUser.father_occupation !== undefined ? (fetchedUser.father_occupation || '') : prev.father_occupation,
+            mother_occupation: fetchedUser.mother_occupation !== undefined ? (fetchedUser.mother_occupation || '') : prev.mother_occupation,
+            department: fetchedUser.department || prev.department,
+            designation: fetchedUser.designation || prev.designation,
+            status: fetchedUser.status || prev.status,
+          }));
+
+          if (fetchedUser.responsible_person_relation !== undefined) {
+            setIsCustomRelation(
+              Boolean(fetchedUser.responsible_person_relation && !PRESET_RELATIONS.includes(fetchedUser.responsible_person_relation))
+            );
+          }
+
+          if (user.role === 'receptionist') {
+            setReceptionistPerms(normalizePermissions(fetchedUser.permissions, EMPTY_RECEPTIONIST_PERMS));
+          } else if (user.role === 'pro_manager') {
+            setProPerms(normalizePermissions(fetchedUser.permissions, EMPTY_PRO_PERMS));
+          } else if (user.role === 'doctor') {
+            setDoctorPerms(normalizePermissions(fetchedUser.permissions, EMPTY_DOCTOR_PERMS));
+          }
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load fresh user details in EditUserModal:', err);
+      })
+      .finally(() => {
+        if (isMounted) setPermissionsLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
   }, [isOpen, user?.user_id]);
 
   const handleSubmit = async (e) => {
@@ -219,6 +267,13 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
       return;
     }
 
+    const trimmedRespNumber = formData.responsible_person_number.trim();
+    if (trimmedRespNumber && !isValidMobile(trimmedRespNumber)) {
+      setResponsibleMobileError('Responsible person number must be exactly 10 digits');
+      showToast('Responsible person number must be exactly 10 digits', 'error');
+      return;
+    }
+
     setLoading(true);
     try {
       const payload = {
@@ -226,6 +281,15 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         mobile_number: formData.mobile_number.trim(),
         email: formData.email.trim() || null,
         gender: formData.gender,
+        qualification: formData.qualification.trim() || null,
+        permanent_address: formData.permanent_address.trim() || null,
+        current_address: formData.current_address.trim() || null,
+        responsible_person_name: formData.responsible_person_name.trim() || null,
+        responsible_person_number: trimmedRespNumber || null,
+        responsible_person_relation: formData.responsible_person_relation.trim() || null,
+        responsible_person_occupation: formData.responsible_person_occupation.trim() || null,
+        father_occupation: formData.father_occupation.trim() || null,
+        mother_occupation: formData.mother_occupation.trim() || null,
         department: formData.department.trim() || null,
         designation: formData.designation.trim() || null,
         status: formData.status,
@@ -329,7 +393,139 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
                 <option value="other">Other</option>
               </select>
             </div>
+
+            {['receptionist', 'doctor', 'pro_manager', 'executive', 'pharmacy'].includes(user.role) && (
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Qualification</label>
+                <input
+                  type="text"
+                  value={formData.qualification}
+                  onChange={(e) => setFormData({ ...formData, qualification: e.target.value })}
+                  placeholder={user.role === 'doctor' ? 'e.g. BHMS, MD' : 'e.g. B.Sc, MBA, D.Pharm'}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
           </div>
+
+          {['receptionist', 'doctor', 'pro_manager', 'executive', 'pharmacy'].includes(user.role) && (
+            <div className="space-y-3 pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Permanent Address</label>
+                  <textarea
+                    rows={2}
+                    value={formData.permanent_address}
+                    onChange={(e) => setFormData({ ...formData, permanent_address: e.target.value })}
+                    placeholder="Enter permanent address"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Current Address</label>
+                  <textarea
+                    rows={2}
+                    value={formData.current_address}
+                    onChange={(e) => setFormData({ ...formData, current_address: e.target.value })}
+                    placeholder="Enter current address"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Name</label>
+                  <input
+                    type="text"
+                    value={formData.responsible_person_name}
+                    onChange={(e) => setFormData({ ...formData, responsible_person_name: e.target.value })}
+                    placeholder="e.g. Suresh Kumar"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Number</label>
+                  <MobileInput
+                    name="responsible_person_number"
+                    placeholder="9876543210"
+                    value={formData.responsible_person_number}
+                    onChange={(e) => {
+                      setFormData({ ...formData, responsible_person_number: e.target.value });
+                      if (responsibleMobileError && (!e.target.value || isValidMobile(e.target.value))) {
+                        setResponsibleMobileError('');
+                      }
+                    }}
+                    error={responsibleMobileError}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Relation</label>
+                  <select
+                    value={isCustomRelation ? 'Custom' : formData.responsible_person_relation}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'Custom') {
+                        setIsCustomRelation(true);
+                        setFormData({ ...formData, responsible_person_relation: '' });
+                      } else {
+                        setIsCustomRelation(false);
+                        setFormData({ ...formData, responsible_person_relation: val });
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  >
+                    <option value="">Select relation</option>
+                    <option value="Father">Father</option>
+                    <option value="Mother">Mother</option>
+                    <option value="Spouse">Spouse</option>
+                    <option value="Guardian">Guardian</option>
+                    <option value="Other">Other</option>
+                    <option value="Custom">Custom</option>
+                  </select>
+                  {isCustomRelation && (
+                    <input
+                      type="text"
+                      placeholder="Enter custom relation"
+                      value={formData.responsible_person_relation}
+                      onChange={(e) => setFormData({ ...formData, responsible_person_relation: e.target.value })}
+                      className="mt-2 w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Responsible Person Occupation</label>
+                  <input
+                    type="text"
+                    value={formData.responsible_person_occupation}
+                    onChange={(e) => setFormData({ ...formData, responsible_person_occupation: e.target.value })}
+                    placeholder="e.g. Business / Teacher"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Father Occupation</label>
+                  <input
+                    type="text"
+                    value={formData.father_occupation}
+                    onChange={(e) => setFormData({ ...formData, father_occupation: e.target.value })}
+                    placeholder="e.g. Business / Farmer"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Mother Occupation</label>
+                  <input
+                    type="text"
+                    value={formData.mother_occupation}
+                    onChange={(e) => setFormData({ ...formData, mother_occupation: e.target.value })}
+                    placeholder="e.g. Homemaker / Teacher"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Organization Information */}

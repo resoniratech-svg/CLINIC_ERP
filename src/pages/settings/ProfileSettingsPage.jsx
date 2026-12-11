@@ -70,7 +70,7 @@ export const ProfileSettingsPage = () => {
               mobile_number: profileObj.mobile_number || '',
               branch_id: profileObj.branch_id || 1,
               branch_name: activeBranchInfo?.branch_name || profileObj.branch_name || '',
-              branch_code: activeBranchInfo?.branch_code || profileObj.branch_code || '',
+              branch_code: activeBranchInfo ? (activeBranchInfo.branch_code ?? '') : (profileObj.branch_code ?? ''),
               department: profileObj.department || 'Administration',
             });
             if (updateUser) updateUser(profileObj);
@@ -83,7 +83,7 @@ export const ProfileSettingsPage = () => {
               mobile_number: user.mobile_number || '',
               branch_id: user.branch_id || 1,
               branch_name: activeBranchInfo?.branch_name || user.branch_name || '',
-              branch_code: activeBranchInfo?.branch_code || user.branch_code || '',
+              branch_code: activeBranchInfo ? (activeBranchInfo.branch_code ?? '') : (user.branch_code ?? ''),
               department: user.department || 'Administration',
             });
           }
@@ -111,7 +111,7 @@ export const ProfileSettingsPage = () => {
       mobile_number: current?.mobile_number || '',
       branch_id: current?.branch_id || 1,
       branch_name: branchInfo?.branch_name || current?.branch_name || '',
-      branch_code: branchInfo?.branch_code || current?.branch_code || '',
+      branch_code: branchInfo ? (branchInfo.branch_code ?? '') : (current?.branch_code ?? ''),
       department: current?.department || 'Administration',
     });
     setIsEditing(true);
@@ -127,7 +127,7 @@ export const ProfileSettingsPage = () => {
       mobile_number: current?.mobile_number || '',
       branch_id: current?.branch_id || 1,
       branch_name: branchInfo?.branch_name || current?.branch_name || '',
-      branch_code: branchInfo?.branch_code || current?.branch_code || '',
+      branch_code: branchInfo ? (branchInfo.branch_code ?? '') : (current?.branch_code ?? ''),
       department: current?.department || 'Administration',
     });
     setIsEditing(false);
@@ -166,20 +166,15 @@ export const ProfileSettingsPage = () => {
       return;
     }
 
-    if (!editForm.branch_code.trim()) {
-      showToast('Branch Code is required', 'warning');
-      return;
-    }
-
     setSavingProfile(true);
     try {
+      const trimmedBranchCode = editForm.branch_code.trim().toUpperCase();
       const payload = {
         full_name: editForm.full_name.trim(),
         username: cleanUsername,
         mobile_number: editForm.mobile_number.trim() || null,
-        branch_id: editForm.branch_id,
         branch_name: editForm.branch_name.trim(),
-        branch_code: editForm.branch_code.trim().toUpperCase(),
+        branch_code: trimmedBranchCode || null,
         department: editForm.department.trim() || null,
       };
 
@@ -355,7 +350,7 @@ export const ProfileSettingsPage = () => {
                   <span className="text-slate-400 font-medium">Branch Code</span>
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded text-[11px]">
-                      {currentBranch?.branch_code || displayUser?.branch_code || ''}
+                      {currentBranch?.branch_code || displayUser?.branch_code || '—'}
                     </span>
                     <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
                       READ ONLY
@@ -484,34 +479,6 @@ export const ProfileSettingsPage = () => {
                 />
               </div>
 
-              {/* Assigned Branch Selector */}
-              <div>
-                <label className="block font-bold text-slate-800 text-[11px] uppercase mb-1">
-                  Assigned Branch *
-                </label>
-                <select
-                  required
-                  value={editForm.branch_id}
-                  onChange={(e) => {
-                    const newId = parseInt(e.target.value, 10);
-                    const selected = branches.find((b) => b.branch_id === newId);
-                    setEditForm({
-                      ...editForm,
-                      branch_id: newId,
-                      branch_name: selected?.branch_name || editForm.branch_name,
-                      branch_code: selected?.branch_code || editForm.branch_code,
-                    });
-                  }}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-900 cursor-pointer"
-                >
-                  {branches.map((b) => (
-                    <option key={b.branch_id} value={b.branch_id}>
-                      {b.branch_name} ({b.branch_code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {/* Branch Name (Editable) */}
               <div>
                 <label className="block font-bold text-slate-800 text-[11px] uppercase mb-1">
@@ -530,11 +497,10 @@ export const ProfileSettingsPage = () => {
               {/* Branch Code (Editable) */}
               <div>
                 <label className="block font-bold text-slate-800 text-[11px] uppercase mb-1">
-                  Branch Code *
+                  Branch Code
                 </label>
                 <input
                   type="text"
-                  required
                   value={editForm.branch_code}
                   onChange={(e) => setEditForm({ ...editForm, branch_code: e.target.value.toUpperCase() })}
                   placeholder="e.g. HYD001"
