@@ -103,6 +103,7 @@ export const PatientInvoiceReceiptModal = ({
     : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
   const isConsult = String(currentInvoice?.bill_type || '').toLowerCase() === 'consultation';
+  const isFreeConsult = isConsult && baseFee === 0 && finalAmount === 0;
   const paymentsList = Array.isArray(currentInvoice?.payments) ? currentInvoice.payments : [];
   const latestPaymentId = currentInvoice?.latest_payment_id || paymentsList[paymentsList.length - 1]?.payment_id;
   const receiptNumber = latestPaymentId
@@ -127,7 +128,9 @@ export const PatientInvoiceReceiptModal = ({
     patientMobile: currentPatient?.mobile_number,
     receiptNo: receiptNumber,
     dateStr: formattedDate,
-    feeLabel: isConsult ? 'Consultation Fee' : 'Treatment Fee',
+    feeLabel: isConsult
+      ? (isFreeConsult ? 'Consultation Fee (Free Consultation)' : 'Consultation Fee')
+      : 'Treatment Fee',
     baseAmount: baseFee,
     discountAmount: discount,
     couponCode: currentInvoice?.coupon_code,

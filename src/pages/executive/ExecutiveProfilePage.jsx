@@ -98,7 +98,7 @@ export const ExecutiveProfilePage = () => {
 
             <div className="flex justify-between py-2 border-b border-slate-100 text-slate-600">
               <span className="font-semibold">Assigned Branch:</span>
-              <span className="font-bold text-slate-900">{user?.branch_name || 'Karimnagar Main'} ({user?.branch_code || 'KRM001'})</span>
+              <span className="font-bold text-slate-900">{user?.branch_name || 'Karimnagar Main'}</span>
             </div>
 
             <div className="flex justify-between py-2 border-b border-slate-100 text-slate-600">

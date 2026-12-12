@@ -250,7 +250,7 @@ export const PROProfilePage = () => {
               <span>•</span>
               <span className="flex items-center gap-1">
                 <Building className="w-3.5 h-3.5" />
-                {profile.branch_name || 'Karimnagar Main Branch'} ({profile.branch_code || 'KRM001'})
+                {profile.branch_name || 'Karimnagar Main Branch'}
               </span>
             </div>
           </div>
@@ -285,7 +285,7 @@ export const PROProfilePage = () => {
               <InfoRow label="Joining Date" value={formatDate(profile.date_of_joining)} />
               <InfoRow
                 label="Assigned Branch"
-                value={`${profile.branch_name || 'Karimnagar Main'} (${profile.branch_code || 'KRM001'})`}
+                value={profile.branch_name || 'Karimnagar Main'}
               />
               <InfoRow
                 label="Account Status"

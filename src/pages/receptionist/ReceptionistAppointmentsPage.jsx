@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { receptionistApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { Modal } from '../../components/common/Modal';
+import { TimeSlotPicker } from '../../components/common/TimeSlotPicker';
 import { ReassignDoctorModal } from '../../components/common/ReassignDoctorModal';
 import { AutocompleteSearch, HighlightMatch } from '../../components/common/AutocompleteSearch';
 import { useToast } from '../../context/ToastContext';
@@ -98,14 +99,15 @@ export const ReceptionistAppointmentsPage = () => {
     return name.trim().startsWith('Dr.') ? name.trim() : `Dr. ${name.trim()}`;
   };
 
+  const ZERO_FEE_TYPES = new Set(['followup', 'pickup', 'courier', 'renewal']);
+  const isZeroFeeBooking = ZERO_FEE_TYPES.has(newBookingData.appointment_type);
+
   const selectedDoc = doctors.find((d) => String(d.doctor_id) === String(newBookingData.doctor_id));
-  const defaultConsultationFee = selectedDoc
-    ? (newBookingData.appointment_type === 'renewal'
-        ? parseFloat(selectedDoc.renewal_consultation_fee || 300)
-        : newBookingData.appointment_type === 'followup'
-        ? parseFloat(selectedDoc.followup_consultation_fee || 200)
-        : parseFloat(selectedDoc.new_consultation_fee || 500))
-    : (newBookingData.appointment_type === 'followup' ? 200 : 500);
+  const defaultConsultationFee = isZeroFeeBooking
+    ? 0
+    : selectedDoc
+      ? parseFloat(selectedDoc.new_consultation_fee || 500)
+      : 500;
 
   const effectiveFee = customFee !== '' ? Math.max(0, parseFloat(customFee) || 0) : defaultConsultationFee;
   const effectiveDiscount = discountAmount !== '' ? Math.max(0, parseFloat(discountAmount) || 0) : 0;
@@ -119,11 +121,7 @@ export const ReceptionistAppointmentsPage = () => {
         .then((res) => {
           if (res.success) {
             setPatientVisitStatus(res.data);
-            if (res.data?.has_previous_visit) {
-              setNewBookingData((prev) => ({ ...prev, appointment_type: 'followup' }));
-            } else {
-              setNewBookingData((prev) => ({ ...prev, appointment_type: 'new' }));
-            }
+            setNewBookingData((prev) => ({ ...prev, appointment_type: 'followup' }));
           } else {
             setPatientVisitStatus(null);
           }
@@ -268,15 +266,20 @@ export const ReceptionistAppointmentsPage = () => {
         appointment_time: newBookingData.appointment_time,
         appointment_type: newBookingData.appointment_type,
         remarks: newBookingData.remarks || null,
-        collect_payment: collectPayment,
-        payment_method: paymentMethod,
-        consultation_fee: effectiveFee,
-        discount_amount: effectiveDiscount,
+        collect_payment: isZeroFeeBooking ? false : collectPayment,
+        payment_method: isZeroFeeBooking ? null : paymentMethod,
+        consultation_fee: isZeroFeeBooking ? 0 : effectiveFee,
+        discount_amount: isZeroFeeBooking ? 0 : effectiveDiscount,
         allow_override: allowOverride,
       });
 
       if (res.success) {
-        showToast('Appointment booked successfully! Consultation invoice generated.', 'success');
+        showToast(
+          isZeroFeeBooking
+            ? 'Appointment booked successfully!'
+            : 'Appointment booked successfully! Consultation invoice generated.',
+          'success'
+        );
         setIsNewBookingOpen(false);
         setBookingPatient(null);
         setCustomFee('');
@@ -809,10 +812,11 @@ export const ReceptionistAppointmentsPage = () => {
             <label className="block text-[11px] font-semibold text-slate-700 mb-1">
               Consultation Type *
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 { id: 'followup', label: 'Follow-up', desc: 'Standard Follow-up' },
-                { id: 'new', label: 'New Patient', desc: 'First Consultation' },
+                { id: 'pickup', label: 'Pickup', desc: 'Medicine Pickup' },
+                { id: 'courier', label: 'Courier', desc: 'Medicine Courier' },
                 { id: 'renewal', label: 'Renewal', desc: 'Membership Renewal' },
               ].map((t) => {
                 const isSelected = newBookingData.appointment_type === t.id;
@@ -891,12 +895,9 @@ export const ReceptionistAppointmentsPage = () => {
                   filteredDoctors.map((doc) => {
                     const isSelected = String(doc.doctor_id) === String(newBookingData.doctor_id);
                     const name = formatDocName(doc.doctor_name || doc.full_name);
-                    const feeForType =
-                      newBookingData.appointment_type === 'renewal'
-                        ? doc.renewal_consultation_fee || 300
-                        : newBookingData.appointment_type === 'followup'
-                        ? doc.followup_consultation_fee || 200
-                        : doc.new_consultation_fee || 500;
+                    const feeForType = ZERO_FEE_TYPES.has(newBookingData.appointment_type)
+                      ? 0
+                      : doc.new_consultation_fee || 500;
                     return (
                       <div
                         key={doc.doctor_id}
@@ -919,7 +920,7 @@ export const ReceptionistAppointmentsPage = () => {
                             )}
                           </div>
                           <div className="text-[10px] text-slate-400 mt-0.5">
-                            Consultation Fee: ₹{feeForType} • {doc.qualification || 'MBBS / BHMS'}
+                            {ZERO_FEE_TYPES.has(newBookingData.appointment_type) ? 'No Consultation Fee' : `Consultation Fee: ₹${feeForType}`} • {doc.qualification || 'MBBS / BHMS'}
                           </div>
                         </div>
 
@@ -934,7 +935,8 @@ export const ReceptionistAppointmentsPage = () => {
             )}
           </div>
 
-          {/* 5. Consultation Fee Billing & Payment Section */}
+          {/* 5. Consultation Fee Billing & Payment Section (Zero fee for Follow-up, Pickup, Courier, Renewal) */}
+          {!isZeroFeeBooking && (
           <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
@@ -1008,9 +1010,10 @@ export const ReceptionistAppointmentsPage = () => {
               * Generates an isolated consultation bill for this appointment. Does not re-bill previous visit treatments or pharmacy medicines.
             </p>
           </div>
+          )}
 
           {/* 6. Date & Time Selection */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">Appointment Date *</label>
               <input
@@ -1022,21 +1025,10 @@ export const ReceptionistAppointmentsPage = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Time Slot *</label>
-              <select
-                required
-                value={newBookingData.appointment_time}
-                onChange={(e) => setNewBookingData({ ...newBookingData, appointment_time: e.target.value })}
-                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-              >
-                {['09:00:00', '09:30:00', '10:00:00', '10:30:00', '11:00:00', '11:30:00', '12:00:00', '14:00:00', '14:30:00', '15:00:00', '15:30:00', '16:00:00', '16:30:00', '17:00:00'].map((t) => (
-                  <option key={t} value={t}>
-                    {t.slice(0, 5)} hrs
-                  </option>
-                ))}
-              </select>
-            </div>
+            <TimeSlotPicker
+              value={newBookingData.appointment_time}
+              onChange={(nextTime) => setNewBookingData({ ...newBookingData, appointment_time: nextTime })}
+            />
           </div>
 
           <div>

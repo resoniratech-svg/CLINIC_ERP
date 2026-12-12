@@ -438,3 +438,12 @@ export const couponsApi = {
   getRedemptions: (id) => axiosClient.get(`/coupons/${id}/redemptions`)
 };
 
+export const documentsApi = {
+  getDocuments: (params) => axiosClient.get('/documents', { params }),
+  getCategories: () => axiosClient.get('/documents/categories'),
+  uploadDocument: (formData) => axiosClient.post('/documents', formData),
+  fetchDocumentBlob: (id, mode = 'preview') =>
+    axiosClient.get(`/documents/${id}/${mode}`, { responseType: 'blob' }),
+  deleteDocument: (id) => axiosClient.delete(`/documents/${id}`),
+};
+

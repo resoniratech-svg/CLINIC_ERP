@@ -113,8 +113,16 @@ export const UserDetailsModal = ({ isOpen, onClose, userId }) => {
                   <span className="font-semibold text-slate-800">{user.responsible_person_occupation || 'N/A'}</span>
                 </div>
                 <div>
+                  <span className="text-slate-400 text-[11px] block">Father Name</span>
+                  <span className="font-semibold text-slate-800">{user.father_name || 'N/A'}</span>
+                </div>
+                <div>
                   <span className="text-slate-400 text-[11px] block">Father Occupation</span>
                   <span className="font-semibold text-slate-800">{user.father_occupation || 'N/A'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[11px] block">Mother Name</span>
+                  <span className="font-semibold text-slate-800">{user.mother_name || 'N/A'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 text-[11px] block">Mother Occupation</span>

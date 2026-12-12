@@ -36,7 +36,7 @@ export const PharmacyHeader = ({ onToggleMobile }) => {
           </span>
           <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50/60 text-slate-700 border border-blue-100">
             <Building className="w-3 h-3 text-[#1565C0]" />
-            <span>{user?.branch_name ? `${user.branch_name} (${user.branch_code || 'KRM001'})` : 'Karimnagar Main Branch (KRM001)'}</span>
+            <span>{user?.branch_name || 'Karimnagar Main Branch'}</span>
           </span>
         </div>
       </div>

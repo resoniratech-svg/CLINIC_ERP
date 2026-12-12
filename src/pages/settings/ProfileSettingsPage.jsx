@@ -21,7 +21,6 @@ export const ProfileSettingsPage = () => {
     mobile_number: '',
     branch_id: 1,
     branch_name: '',
-    branch_code: '',
     department: '',
   });
 
@@ -70,7 +69,6 @@ export const ProfileSettingsPage = () => {
               mobile_number: profileObj.mobile_number || '',
               branch_id: profileObj.branch_id || 1,
               branch_name: activeBranchInfo?.branch_name || profileObj.branch_name || '',
-              branch_code: activeBranchInfo ? (activeBranchInfo.branch_code ?? '') : (profileObj.branch_code ?? ''),
               department: profileObj.department || 'Administration',
             });
             if (updateUser) updateUser(profileObj);
@@ -83,7 +81,6 @@ export const ProfileSettingsPage = () => {
               mobile_number: user.mobile_number || '',
               branch_id: user.branch_id || 1,
               branch_name: activeBranchInfo?.branch_name || user.branch_name || '',
-              branch_code: activeBranchInfo ? (activeBranchInfo.branch_code ?? '') : (user.branch_code ?? ''),
               department: user.department || 'Administration',
             });
           }
@@ -111,7 +108,6 @@ export const ProfileSettingsPage = () => {
       mobile_number: current?.mobile_number || '',
       branch_id: current?.branch_id || 1,
       branch_name: branchInfo?.branch_name || current?.branch_name || '',
-      branch_code: branchInfo ? (branchInfo.branch_code ?? '') : (current?.branch_code ?? ''),
       department: current?.department || 'Administration',
     });
     setIsEditing(true);
@@ -127,7 +123,6 @@ export const ProfileSettingsPage = () => {
       mobile_number: current?.mobile_number || '',
       branch_id: current?.branch_id || 1,
       branch_name: branchInfo?.branch_name || current?.branch_name || '',
-      branch_code: branchInfo ? (branchInfo.branch_code ?? '') : (current?.branch_code ?? ''),
       department: current?.department || 'Administration',
     });
     setIsEditing(false);
@@ -168,13 +163,11 @@ export const ProfileSettingsPage = () => {
 
     setSavingProfile(true);
     try {
-      const trimmedBranchCode = editForm.branch_code.trim().toUpperCase();
       const payload = {
         full_name: editForm.full_name.trim(),
         username: cleanUsername,
         mobile_number: editForm.mobile_number.trim() || null,
         branch_name: editForm.branch_name.trim(),
-        branch_code: trimmedBranchCode || null,
         department: editForm.department.trim() || null,
       };
 
@@ -249,11 +242,6 @@ export const ProfileSettingsPage = () => {
 
   const displayUser = profileData || user || {};
   const currentBranch = Array.isArray(branches) ? branches.find((b) => b?.branch_id === displayUser?.branch_id) : null;
-  const branchDisplayName = currentBranch
-    ? `${currentBranch.branch_name} (${currentBranch.branch_code})`
-    : displayUser?.branch_name
-    ? `${displayUser.branch_name} (${displayUser.branch_code || 'KRM001'})`
-    : 'Karimnagar Main (KRM001)';
 
   if (loadingInitial && !profileData && !user) {
     return (
@@ -344,18 +332,6 @@ export const ProfileSettingsPage = () => {
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400 font-medium">Assigned Branch</span>
                   <span className="font-bold text-slate-800">{currentBranch?.branch_name || displayUser?.branch_name || ''}</span>
-                </div>
-
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-medium">Branch Code</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded text-[11px]">
-                      {currentBranch?.branch_code || displayUser?.branch_code || '—'}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
-                      READ ONLY
-                    </span>
-                  </div>
                 </div>
 
                 <div className="flex justify-between items-center">
@@ -491,20 +467,6 @@ export const ProfileSettingsPage = () => {
                   onChange={(e) => setEditForm({ ...editForm, branch_name: e.target.value })}
                   placeholder="e.g. Karimnagar Main Branch"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-900"
-                />
-              </div>
-
-              {/* Branch Code (Editable) */}
-              <div>
-                <label className="block font-bold text-slate-800 text-[11px] uppercase mb-1">
-                  Branch Code
-                </label>
-                <input
-                  type="text"
-                  value={editForm.branch_code}
-                  onChange={(e) => setEditForm({ ...editForm, branch_code: e.target.value.toUpperCase() })}
-                  placeholder="e.g. HYD001"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono font-bold text-slate-900 uppercase"
                 />
               </div>
 

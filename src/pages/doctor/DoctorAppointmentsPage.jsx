@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { doctorApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { useToast } from '../../context/ToastContext';
-import { CalendarDays, Search, RefreshCw, Stethoscope, User, Clock, RotateCcw, ListChecks } from 'lucide-react';
+import { CalendarDays, Search, RefreshCw, Stethoscope, User, Clock, RotateCcw, ListChecks, History } from 'lucide-react';
 import { ReassignDoctorModal } from '../../components/common/ReassignDoctorModal';
+import { PatientClinicalHistoryModal } from '../../components/doctor/PatientClinicalHistoryModal';
 
 const statusColors = {
   scheduled: 'bg-blue-100 text-blue-700',
@@ -29,6 +30,7 @@ export const DoctorAppointmentsPage = () => {
   const [typeFilter, setTypeFilter] = useState('all');
   const [startingId, setStartingId] = useState(null);
   const [reassignAppt, setReassignAppt] = useState(null);
+  const [historyPatient, setHistoryPatient] = useState(null);
 
   const todayStr = new Date().toISOString().split('T')[0];
   const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
@@ -270,6 +272,9 @@ export const DoctorAppointmentsPage = () => {
             <option value="all">All Types</option>
             <option value="new">New Patient</option>
             <option value="followup">Follow-up</option>
+            <option value="pickup">Pickup</option>
+            <option value="courier">Courier</option>
+            <option value="renewal">Renewal</option>
           </select>
         </div>
 
@@ -337,11 +342,22 @@ export const DoctorAppointmentsPage = () => {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                        a.appointment_type === 'new' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'
-                      }`}>
-                        {a.appointment_type === 'new' ? 'NEW' : 'FOLLOW-UP'}
-                      </span>
+                      {(() => {
+                        const t = (a.appointment_type || 'followup').toLowerCase();
+                        const badgeMap = {
+                          new: { label: 'NEW', cls: 'bg-green-100 text-green-700' },
+                          followup: { label: 'FOLLOW-UP', cls: 'bg-slate-100 text-slate-600' },
+                          pickup: { label: 'PICKUP', cls: 'bg-amber-100 text-amber-800' },
+                          courier: { label: 'COURIER', cls: 'bg-indigo-100 text-indigo-700' },
+                          renewal: { label: 'RENEWAL', cls: 'bg-purple-100 text-purple-700' },
+                        };
+                        const badge = badgeMap[t] || { label: t.toUpperCase(), cls: 'bg-slate-100 text-slate-600' };
+                        return (
+                          <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${statusColors[a.status] || 'bg-slate-100 text-slate-600'}`}>
@@ -389,6 +405,22 @@ export const DoctorAppointmentsPage = () => {
                           <span>View Patient</span>
                         </button>
 
+                        {/* History Button — Complete previous visits clinical history */}
+                        <button
+                          onClick={() =>
+                            setHistoryPatient({
+                              patient_id: a.patient_id,
+                              patient_name: a.patient_name,
+                              registration_id: a.registration_id,
+                            })
+                          }
+                          title="View Complete Past Visit History"
+                          className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold rounded-lg transition-colors cursor-pointer"
+                        >
+                          <History className="w-3 h-3 text-blue-600" />
+                          <span>History</span>
+                        </button>
+
                         {/* Reassign / Reschedule Doctor Button */}
                         {['waiting', 'checked_in', 'scheduled'].includes(a.status) && (
                           <button
@@ -409,6 +441,15 @@ export const DoctorAppointmentsPage = () => {
           </div>
         </div>
       )}
+
+      {/* Patient Clinical History Modal */}
+      <PatientClinicalHistoryModal
+        isOpen={!!historyPatient}
+        onClose={() => setHistoryPatient(null)}
+        patientId={historyPatient?.patient_id}
+        patientName={historyPatient?.patient_name}
+        registrationId={historyPatient?.registration_id}
+      />
 
       {/* Doctor Reassign & Reschedule Modal */}
       {reassignAppt && (

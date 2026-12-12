@@ -12,7 +12,8 @@ import {
   User,
   LogOut,
   Building,
-  Ticket
+  Ticket,
+  FileText
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -71,9 +72,6 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
             <Building className="w-3.5 h-3.5 text-[#1565C0]" />
             <span className="truncate">{user?.branch_name || 'Karimnagar Main'}</span>
           </div>
-          <span className="text-[10px] font-mono font-bold bg-blue-50 text-[#1565C0] border border-blue-200/60 px-1.5 py-0.5 rounded">
-            {user?.branch_code || 'KRM001'}
-          </span>
         </div>
 
         {/* Navigation Links (Scrollable) */}
@@ -196,6 +194,16 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
               }`}
             />
             <span>CRM / Calling</span>
+          </NavLink>
+
+          {/* Documents */}
+          <NavLink to="/pro/documents" className={navLinkClasses}>
+            <FileText
+              className={`w-4 h-4 transition-colors ${
+                location.pathname.startsWith('/pro/documents') ? 'text-white' : 'text-[#1565C0]'
+              }`}
+            />
+            <span>Documents</span>
           </NavLink>
 
           {/* My Profile */}

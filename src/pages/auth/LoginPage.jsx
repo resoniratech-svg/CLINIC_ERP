@@ -39,7 +39,6 @@ export const LoginPage = () => {
 
   // Unified single source of truth for branch assignment
   const activeBranchName = user?.branch_name || 'Karimnagar Main Branch';
-  const activeBranchCode = user?.branch_code || 'KRM001';
 
   const routeUser = (user) => {
     const userRole = user?.role;
@@ -580,8 +579,7 @@ export const LoginPage = () => {
                     Active Location
                   </div>
                   <div className="text-xs font-bold text-slate-900 leading-snug">
-                    {activeBranchName}{' '}
-                    <span className="text-slate-500 font-medium">({activeBranchCode})</span>
+                    {activeBranchName}
                   </div>
                 </div>
               </div>

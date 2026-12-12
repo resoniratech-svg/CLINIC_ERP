@@ -117,9 +117,6 @@ export const ReceptionistSidebar = ({ isMobileOpen, onCloseMobile }) => {
             <Building className="w-3.5 h-3.5 text-blue-600" />
             <span className="truncate">{user?.branch_name || 'Karimnagar Main'}</span>
           </div>
-          <span className="text-[10px] font-mono font-bold bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded">
-            {user?.branch_code || 'KRM001'}
-          </span>
         </div>
 
         {/* Navigation Items (Scrollable) */}

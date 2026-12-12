@@ -30,7 +30,7 @@ export const DoctorHeader = ({ onToggleMobile }) => {
           </span>
           <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
             <Building className="w-3 h-3 text-emerald-600" />
-            <span>{user?.branch_name ? `${user.branch_name} (${user.branch_code || 'KRM001'})` : 'Karimnagar Main Branch (KRM001)'}</span>
+            <span>{user?.branch_name || 'Karimnagar Main Branch'}</span>
           </span>
         </div>
       </div>

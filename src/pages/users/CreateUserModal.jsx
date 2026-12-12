@@ -21,7 +21,9 @@ const getInitialFormData = () => ({
   responsible_person_number: '',
   responsible_person_relation: '',
   responsible_person_occupation: '',
+  father_name: '',
   father_occupation: '',
+  mother_name: '',
   mother_occupation: '',
   username: '',
   password: '',
@@ -242,7 +244,9 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
         responsible_person_number: trimmedRespNumber || null,
         responsible_person_relation: formData.responsible_person_relation.trim() || null,
         responsible_person_occupation: formData.responsible_person_occupation.trim() || null,
+        father_name: formData.father_name.trim() || null,
         father_occupation: formData.father_occupation.trim() || null,
+        mother_name: formData.mother_name.trim() || null,
         mother_occupation: formData.mother_occupation.trim() || null,
         role,
         branch_id: 1, // Single branch
@@ -501,12 +505,34 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
                 </div>
 
                 <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Father Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Venkat Rao"
+                    value={formData.father_name}
+                    onChange={(e) => setFormData({ ...formData, father_name: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">Father Occupation</label>
                   <input
                     type="text"
                     placeholder="e.g. Business / Farmer"
                     value={formData.father_occupation}
                     onChange={(e) => setFormData({ ...formData, father_occupation: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Mother Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Lakshmi Devi"
+                    value={formData.mother_name}
+                    onChange={(e) => setFormData({ ...formData, mother_name: e.target.value })}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
@@ -535,7 +561,7 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
               <input
                 type="text"
                 disabled
-                value={user?.branch_name ? `${user.branch_name} (${user.branch_code || ''})` : '—'}
+                value={user?.branch_name || '—'}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-100 text-slate-500 font-medium"
               />
             </div>

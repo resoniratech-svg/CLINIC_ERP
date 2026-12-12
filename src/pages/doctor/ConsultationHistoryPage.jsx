@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { doctorApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { useToast } from '../../context/ToastContext';
-import { ClipboardList, Search, Eye, Filter, RefreshCw } from 'lucide-react';
+import { getTodayDateString } from '../../utils/dateUtils';
+import { ClipboardList, Search, Pencil, Filter, RefreshCw } from 'lucide-react';
 
 const statusColors = {
   draft: 'bg-amber-100 text-amber-700',
@@ -16,8 +17,11 @@ export const ConsultationHistoryPage = () => {
   const [consultations, setConsultations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [dateFilter, setDateFilter] = useState('');
+  const todayStr = getTodayDateString();
+  const [dateFilter, setDateFilter] = useState(todayStr);
   const [statusFilter, setStatusFilter] = useState('');
+  const dateInputRef = useRef(null);
+  const isTodaySelected = dateFilter === todayStr;
 
   const fetch = async () => {
     setLoading(true);
@@ -64,7 +68,35 @@ export const ConsultationHistoryPage = () => {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search patient or diagnosis..." className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-emerald-400 outline-none" />
         </div>
-        <input type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} className="px-3 py-2 text-xs rounded-xl border border-slate-200 outline-none focus:border-emerald-400" />
+        <div
+          className="relative inline-flex items-center"
+          onClick={() => {
+            if (dateInputRef.current?.showPicker) {
+              try {
+                dateInputRef.current.showPicker();
+              } catch {
+                dateInputRef.current.focus();
+              }
+            } else {
+              dateInputRef.current?.focus();
+            }
+          }}
+        >
+          <input
+            ref={dateInputRef}
+            type="date"
+            value={dateFilter}
+            onChange={e => setDateFilter(e.target.value)}
+            className={`px-3 py-2 text-xs rounded-xl border border-slate-200 outline-none focus:border-emerald-400 bg-white cursor-pointer ${
+              isTodaySelected ? 'text-transparent select-none' : 'text-slate-700'
+            }`}
+          />
+          {isTodaySelected && (
+            <span className="pointer-events-none absolute left-3 text-xs font-bold text-emerald-700 bg-white pr-2">
+              Today
+            </span>
+          )}
+        </div>
         <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-3 py-2 text-xs rounded-xl border border-slate-200 outline-none focus:border-emerald-400 bg-white">
           <option value="">All Status</option>
           <option value="draft">Draft</option>
@@ -119,7 +151,7 @@ export const ConsultationHistoryPage = () => {
                         onClick={() => navigate(`/doctor/consultation/${c.consultation_id}`)}
                         className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold rounded-lg transition-colors"
                       >
-                        <Eye className="w-3 h-3" /> View
+                        <Pencil className="w-3 h-3" /> Edit
                       </button>
                     </td>
                   </tr>

@@ -8,6 +8,7 @@ import { VillageMandalSelect } from '../../components/common/VillageMandalSelect
 import { AutocompleteSearch, HighlightMatch } from '../../components/common/AutocompleteSearch';
 import { PatientInvoiceReceiptModal } from './PatientInvoiceReceiptModal';
 import { getTodayDateString } from '../../utils/dateUtils';
+import { TimeSlotPicker } from '../../components/common/TimeSlotPicker';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -92,6 +93,7 @@ export const NewRegistrationPage = () => {
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [patientFee, setPatientFee] = useState('');
   const [isFeeOverridden, setIsFeeOverridden] = useState(false);
+  const [isFreeConsultation, setIsFreeConsultation] = useState(false);
   const prevDoctorIdRef = useRef(null);
   const prevApptTypeRef = useRef(formData.appointment_type);
   const [existingCheckLoading, setExistingCheckLoading] = useState(false);
@@ -160,6 +162,7 @@ export const NewRegistrationPage = () => {
             const initFee = parseFloat(firstDoc.new_consultation_fee || 500);
             setPatientFee(String(initFee));
             setIsFeeOverridden(false);
+            setIsFreeConsultation(false);
           }
         }
 
@@ -209,6 +212,7 @@ export const NewRegistrationPage = () => {
           const newDocFee = getDefaultDocFee(doc, formData.appointment_type);
           setPatientFee(String(newDocFee));
           setIsFeeOverridden(false);
+          setIsFreeConsultation(false);
         }
         prevDoctorIdRef.current = doc.doctor_id;
       }
@@ -323,6 +327,7 @@ export const NewRegistrationPage = () => {
     prevApptTypeRef.current = 'new';
     setPatientFee(String(initialFee));
     setIsFeeOverridden(false);
+    setIsFreeConsultation(false);
     setExistingPatientInfo(null);
     setSelectedEmp(null);
     setSelectedReferringPt(null);
@@ -901,6 +906,7 @@ export const NewRegistrationPage = () => {
                               const docFee = getDefaultDocFee(doc, formData.appointment_type);
                               setPatientFee(String(docFee));
                               setIsFeeOverridden(false);
+                              setIsFreeConsultation(false);
                             }
                           }}
                           className={`p-2.5 hover:bg-blue-50/80 cursor-pointer transition-colors flex items-center justify-between text-xs ${
@@ -946,24 +952,16 @@ export const NewRegistrationPage = () => {
               />
             </div>
 
-            {/* Appointment Time Slot */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Time Slot *
-              </label>
-              <select
-                required
-                value={formData.appointment_time}
-                onChange={(e) => setFormData({ ...formData, appointment_time: e.target.value })}
-                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-              >
-                {['09:00:00', '09:30:00', '10:00:00', '10:30:00', '11:00:00', '11:30:00', '12:00:00', '14:00:00', '14:30:00', '15:00:00', '15:30:00', '16:00:00', '16:30:00', '17:00:00'].map((t) => (
-                  <option key={t} value={t}>
-                    {t.slice(0, 5)} hrs
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Appointment Time Slot (Exact Hour, Minute, AM/PM) */}
+            <TimeSlotPicker
+              value={formData.appointment_time}
+              onChange={(nextTime) =>
+                setFormData({
+                  ...formData,
+                  appointment_time: nextTime,
+                })
+              }
+            />
 
             {/* Appointment Type */}
             <div>
@@ -985,16 +983,44 @@ export const NewRegistrationPage = () => {
 
         {/* Section 3: Consultation Fee Billing & Payment Recording */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-2">
             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
               <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-[11px]">3</span>
               <span>Consultation Fee Billing & Payment Recording</span>
             </h3>
-            <span className="text-[10px] text-slate-400 font-mono">
-              {isFeeOverridden
-                ? '• Temporary fee override active (Doctor master pricing unchanged)'
-                : 'Auto-resolved from doctor pricing matrix'}
-            </span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isFreeConsultation) {
+                    setIsFreeConsultation(false);
+                    setPatientFee(String(defaultFee));
+                    setIsFeeOverridden(false);
+                    setFormData((prev) => ({ ...prev, discount_amount: 0, payment_amount: '' }));
+                  } else {
+                    setIsFreeConsultation(true);
+                    setPatientFee('0');
+                    setIsFeeOverridden(true);
+                    setFormData((prev) => ({ ...prev, discount_amount: 0, payment_amount: '0' }));
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                  isFreeConsultation
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{isFreeConsultation ? 'Free Consultation (₹0)' : 'Free Consultation'}</span>
+              </button>
+              <span className="text-[10px] text-slate-400 font-mono">
+                {isFreeConsultation
+                  ? '• Free consultation selected (₹0)'
+                  : isFeeOverridden
+                  ? '• Temporary fee override active (Doctor master pricing unchanged)'
+                  : 'Auto-resolved from doctor pricing matrix'}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
@@ -1026,6 +1052,8 @@ export const NewRegistrationPage = () => {
                       onClick={() => {
                         setPatientFee(String(defaultFee));
                         setIsFeeOverridden(false);
+                        setIsFreeConsultation(false);
+                        setFormData((prev) => ({ ...prev, payment_amount: '' }));
                       }}
                       className="text-[10px] text-blue-600 hover:text-blue-800 font-bold underline cursor-pointer"
                       title="Revert to doctor default fee"
@@ -1042,16 +1070,28 @@ export const NewRegistrationPage = () => {
                     step="1"
                     value={patientFee}
                     onChange={(e) => {
-                      setPatientFee(e.target.value);
+                      const val = e.target.value;
+                      setPatientFee(val);
                       setIsFeeOverridden(true);
+                      setIsFreeConsultation(val !== '' && parseFloat(val) === 0);
                     }}
                     className="w-full pl-7 pr-3 py-1.5 text-sm rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono font-bold text-slate-900"
                     placeholder={String(defaultFee)}
                   />
                 </div>
               </div>
-              <span className={`text-[10px] block pt-1 ${isFeeOverridden ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>
-                {isFeeOverridden ? 'Temporary override (this patient only)' : 'Default loaded from doctor pricing'}
+              <span className={`text-[10px] block pt-1 ${
+                isFreeConsultation
+                  ? 'text-emerald-700 font-semibold'
+                  : isFeeOverridden
+                  ? 'text-amber-700 font-semibold'
+                  : 'text-slate-400'
+              }`}>
+                {isFreeConsultation
+                  ? 'Free Consultation (₹0)'
+                  : isFeeOverridden
+                  ? 'Temporary override (this patient only)'
+                  : 'Default loaded from doctor pricing'}
               </span>
             </div>
 

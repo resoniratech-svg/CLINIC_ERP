@@ -7,7 +7,6 @@ import {
   Users,
   ClipboardList,
   Pill,
-  Activity,
   Target,
   User,
   LogOut,
@@ -70,9 +69,6 @@ export const DoctorSidebar = ({ isMobileOpen, onCloseMobile }) => {
             <Building className="w-3.5 h-3.5 text-emerald-600" />
             <span className="truncate">{user?.branch_name || 'Karimnagar Main'}</span>
           </div>
-          <span className="text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
-            {user?.branch_code || 'KRM001'}
-          </span>
         </div>
 
         {/* Navigation Items (Scrollable - Exact 10 Flattened Items) */}
@@ -113,13 +109,7 @@ export const DoctorSidebar = ({ isMobileOpen, onCloseMobile }) => {
             <span>Prescriptions</span>
           </NavLink>
 
-          {/* 7. Treatments */}
-          <NavLink to="/doctor/treatment-plans" className={navLinkClasses} onClick={onCloseMobile}>
-            <Activity className="w-4 h-4" />
-            <span>Treatments</span>
-          </NavLink>
-
-          {/* 8. My Targets */}
+          {/* 7. My Targets */}
           <NavLink to="/doctor/targets" className={navLinkClasses} onClick={onCloseMobile}>
             <Target className="w-4 h-4" />
             <span>My Targets</span>

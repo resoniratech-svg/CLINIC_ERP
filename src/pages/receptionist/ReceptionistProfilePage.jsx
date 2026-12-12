@@ -90,7 +90,7 @@ export const ReceptionistProfilePage = () => {
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Assigned Branch:</span>
-              <span className="font-bold text-slate-800">Karimnagar Main (KRM001)</span>
+              <span className="font-bold text-slate-800">{user?.branch_name || 'Karimnagar Main'}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Department:</span>

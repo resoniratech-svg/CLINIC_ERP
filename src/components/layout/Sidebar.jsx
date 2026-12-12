@@ -19,7 +19,8 @@ import {
   ChevronDown,
   Calendar,
   Sparkles,
-  Ticket
+  Ticket,
+  FileText
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -98,13 +99,10 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
         {/* Single Branch Indicator */}
         <div className="px-3 pt-3 pb-1">
           <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
-            <div>
+            <div className="min-w-0">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Branch</span>
               <p className="text-xs font-bold text-slate-800 truncate">{user?.branch_name || '—'}</p>
             </div>
-            <span className="bg-blue-100 text-blue-800 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded">
-              {user?.branch_code || '—'}
-            </span>
           </div>
         </div>
 
@@ -290,6 +288,12 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
               </div>
             )}
           </div>
+
+          {/* Documents */}
+          <NavLink to="/documents" onClick={handleClose} className={navLinkClasses}>
+            <FileText className="w-4 h-4 text-blue-600" />
+            <span>Documents</span>
+          </NavLink>
 
           {/* Reports */}
           <NavLink to="/reports" onClick={handleClose} className={navLinkClasses}>

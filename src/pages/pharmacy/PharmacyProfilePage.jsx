@@ -264,7 +264,7 @@ export const PharmacyProfilePage = () => {
               <span className="text-2xs font-bold uppercase tracking-wider">Assigned Branch</span>
             </div>
             <p className="text-xs font-bold text-slate-800">{profile.branch_name || (profile.branch_id ? `Branch #${profile.branch_id}` : 'Assigned Branch')}</p>
-            <p className="text-2xs text-slate-500 mt-0.5">{profile.branch_id ? `Branch ID: #${profile.branch_id}` : (profile.branch_code ? `Code: ${profile.branch_code}` : 'Branch ID: N/A')}</p>
+            <p className="text-2xs text-slate-500 mt-0.5">{profile.branch_id ? `Branch ID: #${profile.branch_id}` : 'Branch ID: N/A'}</p>
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">

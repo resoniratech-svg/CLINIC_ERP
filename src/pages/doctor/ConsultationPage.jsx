@@ -1,14 +1,27 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import { doctorApi, pharmacyApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { MedicineSelector } from '../../components/doctor/MedicineSelector';
 import { useToast } from '../../context/ToastContext';
+import { addDaysToLocalDate, toLocalDateString } from '../../utils/dateUtils';
 import {
   Stethoscope, Save, CheckCircle, ChevronRight, ChevronLeft, Plus, Trash2,
-  Search, User, Activity, FileText, Pill, ClipboardList, RefreshCw, AlertCircle,
-  HeartPulse
+  Search, User, Activity, FileText, Pill, ClipboardList, RefreshCw, AlertCircle
 } from 'lucide-react';
+
+const PRESET_FREQUENCIES = [
+  '1 time/day',
+  '2 times/day',
+  '3 times/day',
+  '4 times/day',
+  'Mrng',
+  'Evng',
+  'SOS',
+  'External',
+  'At bedtime',
+  'As needed',
+];
 
 const TABS = [
   { id: 'history', label: 'Patient History', icon: FileText },
@@ -17,7 +30,6 @@ const TABS = [
   { id: 'examination', label: 'Examination', icon: Stethoscope },
   { id: 'diagnosis', label: 'Diagnosis', icon: ClipboardList },
   { id: 'prescription', label: 'Prescription', icon: Pill },
-  { id: 'treatment', label: 'Treatment Plan', icon: HeartPulse },
   { id: 'summary', label: 'Summary & Complete', icon: CheckCircle },
 ];
 
@@ -95,14 +107,16 @@ export const ConsultationPage = () => {
 
   // Prescription state
   const [prescriptionMeds, setPrescriptionMeds] = useState([]);
+  const [hasSavedPrescription, setHasSavedPrescription] = useState(false);
   const [selectedMedicine, setSelectedMedicine] = useState(null);
+  const [isCustomFollowupDate, setIsCustomFollowupDate] = useState(false);
 
-  // Treatment plan state
-  const [treatmentForm, setTreatmentForm] = useState({
-    treatment_name: '', treatment_type: 'homeopathy', start_date: new Date().toISOString().split('T')[0],
-    duration: '', duration_unit: 'days', frequency: '', instructions: '', treatment_notes: ''
-  });
-  const [treatments, setTreatments] = useState([]);
+  const minPrescriptionDays = useMemo(() => {
+    const validDays = prescriptionMeds
+      .map(m => parseInt(m.duration_days, 10))
+      .filter(n => Number.isFinite(n) && n > 0);
+    return validDays.length > 0 ? Math.min(...validDays) : null;
+  }, [prescriptionMeds]);
 
   // Diagnosis search
   const [diagSearch, setDiagSearch] = useState('');
@@ -158,7 +172,7 @@ export const ConsultationPage = () => {
           diagnosis_notes: c.diagnosis_notes || '',
           investigations: c.investigations || [],
           followup_recommended: c.followup_recommended || false,
-          followup_recommended_date: c.followup_recommended_date ? c.followup_recommended_date.split('T')[0] : '',
+          followup_recommended_date: c.followup_recommended_date ? toLocalDateString(c.followup_recommended_date) : '',
           followup_instructions: c.followup_instructions || '',
           pro_required: c.pro_required || false,
           pro_reason: c.pro_reason || '',
@@ -167,13 +181,21 @@ export const ConsultationPage = () => {
           doctor_notes: c.doctor_notes || '',
         }));
 
-        // Attach existing prescriptions and treatment plans for this consultation
+        setIsCustomFollowupDate(Boolean(c.followup_recommended_date));
+
+        // Attach existing prescriptions for this consultation
         if (c.prescriptions && c.prescriptions.length > 0) {
-          const allMeds = c.prescriptions.flatMap(p => p.medicines || []);
+          const allMeds = c.prescriptions.flatMap(p =>
+            (p.medicines || []).map(m => ({
+              ...m,
+              isCustomFrequency: Boolean(m.frequency && !PRESET_FREQUENCIES.includes(m.frequency))
+            }))
+          );
           setPrescriptionMeds(allMeds);
-        }
-        if (c.treatment_plans && c.treatment_plans.length > 0) {
-          setTreatments(c.treatment_plans);
+          setHasSavedPrescription(allMeds.length > 0);
+        } else {
+          setPrescriptionMeds([]);
+          setHasSavedPrescription(false);
         }
 
         // Load patient overview
@@ -191,18 +213,108 @@ export const ConsultationPage = () => {
 
   useEffect(() => { loadConsultation(); }, [loadConsultation]);
 
+  useEffect(() => {
+    if (!form.followup_recommended || isCustomFollowupDate || !minPrescriptionDays) return;
+    const autoDate = addDaysToLocalDate(minPrescriptionDays);
+    if (autoDate) {
+      setForm(prev =>
+        prev.followup_recommended_date === autoDate
+          ? prev
+          : { ...prev, followup_recommended_date: autoDate }
+      );
+    }
+  }, [form.followup_recommended, minPrescriptionDays, isCustomFollowupDate]);
+
   const handleFormChange = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }));
+  };
+
+  const syncPrescription = async ({ requireMeds = false } = {}) => {
+    if (prescriptionMeds.length === 0) {
+      if (requireMeds && !hasSavedPrescription) {
+        showToast('Add at least one medicine', 'error');
+        return { ok: false, skipped: false };
+      }
+      if (!hasSavedPrescription) {
+        return { ok: true, skipped: true };
+      }
+      const clearRes = await doctorApi.createPrescription({
+        consultation_id: parseInt(consultId, 10),
+        medicines: [],
+        allow_empty: true,
+      });
+      if (clearRes.success) {
+        setHasSavedPrescription(false);
+      }
+      return { ok: true, skipped: false };
+    }
+
+    const missingCustom = prescriptionMeds.some(
+      m => m.isCustomFrequency && !String(m.frequency || '').trim()
+    );
+    if (missingCustom) {
+      showToast('Please enter the custom frequency or select a preset option', 'warning');
+      return { ok: false, skipped: false };
+    }
+
+    const cleanMedicines = prescriptionMeds.map(({
+      isCustomFrequency,
+      medicine_name,
+      dispense_status,
+      dispensed_quantity,
+      ...rest
+    }) => ({
+      ...rest,
+      frequency: String(rest.frequency || '').trim() || '1 time/day',
+    }));
+
+    const res = await doctorApi.createPrescription({
+      consultation_id: parseInt(consultId, 10),
+      medicines: cleanMedicines,
+    });
+
+    if (res.success) {
+      setHasSavedPrescription(true);
+      const returnedItems = res.data?.items || [];
+      if (returnedItems.length > 0) {
+        setPrescriptionMeds(prev =>
+          prev.map((m, idx) => {
+            const saved = returnedItems[idx];
+            if (!saved) return m;
+            return {
+              ...m,
+              item_id: saved.id,
+              dispense_status: saved.dispense_status,
+              dispensed_quantity: saved.dispensed_quantity,
+            };
+          })
+        );
+      }
+    }
+    return { ok: true, skipped: false };
   };
 
   const handleSaveDraft = async (advanceNext = false) => {
     setSaving(true);
     try {
-      // Update clinical data first
+      // Save any prescription additions/edits along with clinical data
+      const rxSync = await syncPrescription({ requireMeds: false });
+      if (!rxSync.ok) return;
+
+      // Update clinical data
       await doctorApi.updateConsultation(consultId, form);
-      // Then save draft
+      // Persist draft status (or touch updated_at if already completed)
       await doctorApi.saveDraft(consultId);
-      showToast(advanceNext ? 'Saved & continued' : 'Draft saved successfully', 'success');
+      if (consult?.patient_id) {
+        const ovRes = await doctorApi.getPatientOverview(consult.patient_id).catch(() => null);
+        if (ovRes?.success) setOverview(ovRes.data);
+      }
+      showToast(
+        advanceNext
+          ? (consult?.status === 'completed' ? 'Changes saved & continued' : 'Saved & continued')
+          : (consult?.status === 'completed' ? 'Changes saved successfully' : 'Draft saved successfully'),
+        'success'
+      );
       if (advanceNext && canGoNext) {
         setActiveTab(TABS[tabIdx + 1].id);
       }
@@ -214,19 +326,11 @@ export const ConsultationPage = () => {
   };
 
   const handleComplete = async () => {
-    if (!form.chief_complaint) {
-      showToast('Chief complaint is required to complete consultation', 'error');
-      setActiveTab('complaint');
-      return;
-    }
-    if (!form.primary_diagnosis_text && !form.primary_diagnosis_id) {
-      showToast('Primary diagnosis is required to complete consultation', 'error');
-      setActiveTab('diagnosis');
-      return;
-    }
-
     setCompleting(true);
     try {
+      const rxSync = await syncPrescription({ requireMeds: false });
+      if (!rxSync.ok) return;
+
       // Final data update
       await doctorApi.updateConsultation(consultId, form);
       // Complete
@@ -290,14 +394,22 @@ export const ConsultationPage = () => {
 
   const handleSavePrescription = async () => {
     if (saving) return;
-    if (prescriptionMeds.length === 0) { showToast('Add at least one medicine', 'error'); return; }
     setSaving(true);
     try {
-      const res = await doctorApi.createPrescription({
-        consultation_id: parseInt(consultId),
-        medicines: prescriptionMeds
-      });
-      if (res.success) showToast('Prescription saved!', 'success');
+      const rxSync = await syncPrescription({ requireMeds: true });
+      if (!rxSync.ok) return;
+
+      await doctorApi.updateConsultation(consultId, {
+        followup_recommended: form.followup_recommended,
+        followup_recommended_date: form.followup_recommended_date || null,
+        followup_instructions: form.followup_instructions || ''
+      }).catch(() => null);
+
+      if (consult?.patient_id) {
+        const ovRes = await doctorApi.getPatientOverview(consult.patient_id).catch(() => null);
+        if (ovRes?.success) setOverview(ovRes.data);
+      }
+      showToast(prescriptionMeds.length === 0 ? 'Prescription cleared!' : 'Prescription saved!', 'success');
     } catch (err) {
       showToast(err.message || 'Failed to save prescription', 'error');
     } finally {
@@ -305,32 +417,14 @@ export const ConsultationPage = () => {
     }
   };
 
-  const handleSaveTreatment = async () => {
-    if (saving) return;
-    if (!treatmentForm.treatment_name || !treatmentForm.duration) {
-      showToast('Treatment name and duration are required', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await doctorApi.createTreatmentPlan({
-        consultation_id: parseInt(consultId),
-        ...treatmentForm
-      });
-      if (res.success) {
-        setTreatments(prev => [...prev, res.data]);
-        showToast('Treatment plan saved!', 'success');
-        setTreatmentForm(t => ({ ...t, treatment_name: '', duration: '', instructions: '', treatment_notes: '' }));
-      }
-    } catch (err) {
-      showToast(err.message || 'Failed to save treatment plan', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const loadSummary = async () => {
     try {
+      const hasInvalidCustom = prescriptionMeds.some(
+        m => m.isCustomFrequency && !String(m.frequency || '').trim()
+      );
+      if (!hasInvalidCustom && (prescriptionMeds.length > 0 || hasSavedPrescription)) {
+        await syncPrescription({ requireMeds: false }).catch(() => {});
+      }
       await doctorApi.updateConsultation(consultId, form).catch(() => {});
       const res = await doctorApi.getConsultationSummary(consultId);
       if (res.success) setSummary(res.data.summary);
@@ -570,7 +664,7 @@ export const ConsultationPage = () => {
                   <AlertCircle className="w-4 h-4 text-emerald-600" /> Chief Complaint
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Field label="Chief Complaint" required>
+                  <Field label="Chief Complaint">
                     <Textarea value={form.chief_complaint} onChange={e => handleFormChange('chief_complaint', e.target.value)} placeholder="Primary complaint in patient's own words..." rows={3} />
                   </Field>
                   <Field label="Duration of Complaint">
@@ -631,7 +725,7 @@ export const ConsultationPage = () => {
                   <ClipboardList className="w-4 h-4 text-emerald-600" /> Diagnosis
                 </h2>
                 {/* Primary Diagnosis Search */}
-                <Field label="Primary Diagnosis" required>
+                <Field label="Primary Diagnosis">
                   <div className="relative">
                     <Input
                       value={diagSearch || form.primary_diagnosis_text}
@@ -684,44 +778,26 @@ export const ConsultationPage = () => {
                   </Field>
                 </div>
 
-                {/* Follow-up & PRO */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <input type="checkbox" id="followup" checked={form.followup_recommended} onChange={e => handleFormChange('followup_recommended', e.target.checked)} className="rounded text-emerald-600" />
-                      <label htmlFor="followup" className="text-xs font-bold text-slate-700">Recommend Follow-up?</label>
-                    </div>
-                    {form.followup_recommended && (
-                      <>
-                        <Field label="Follow-up Date">
-                          <Input type="date" value={form.followup_recommended_date} onChange={e => handleFormChange('followup_recommended_date', e.target.value)} />
-                        </Field>
-                        <Field label="Follow-up Instructions">
-                          <Textarea value={form.followup_instructions} onChange={e => handleFormChange('followup_instructions', e.target.value)} placeholder="Instructions for the follow-up visit..." />
-                        </Field>
-                      </>
-                    )}
+                {/* PRO Handoff */}
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <input type="checkbox" id="pro" checked={form.pro_required} onChange={e => handleFormChange('pro_required', e.target.checked)} className="rounded text-purple-600" />
+                    <label htmlFor="pro" className="text-xs font-bold text-slate-700">PRO Manager Required?</label>
                   </div>
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <input type="checkbox" id="pro" checked={form.pro_required} onChange={e => handleFormChange('pro_required', e.target.checked)} className="rounded text-purple-600" />
-                      <label htmlFor="pro" className="text-xs font-bold text-slate-700">PRO Manager Required?</label>
+                  {form.pro_required && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Field label="PRO Reason">
+                        <Input value={form.pro_reason} onChange={e => handleFormChange('pro_reason', e.target.value)} placeholder="Why PRO intervention is needed..." />
+                      </Field>
+                      <Field label="Priority">
+                        <Select value={form.pro_priority} onChange={e => handleFormChange('pro_priority', e.target.value)}>
+                          <option value="normal">Normal</option>
+                          <option value="high">High</option>
+                          <option value="urgent">Urgent</option>
+                        </Select>
+                      </Field>
                     </div>
-                    {form.pro_required && (
-                      <>
-                        <Field label="PRO Reason">
-                          <Input value={form.pro_reason} onChange={e => handleFormChange('pro_reason', e.target.value)} placeholder="Why PRO intervention is needed..." />
-                        </Field>
-                        <Field label="Priority">
-                          <Select value={form.pro_priority} onChange={e => handleFormChange('pro_priority', e.target.value)}>
-                            <option value="normal">Normal</option>
-                            <option value="high">High</option>
-                            <option value="urgent">Urgent</option>
-                          </Select>
-                        </Field>
-                      </>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
             )}
@@ -741,14 +817,14 @@ export const ConsultationPage = () => {
                           selectedMedicine={selectedMedicine}
                           onSelectMedicine={(med) => setSelectedMedicine(med)}
                           onClear={() => setSelectedMedicine(null)}
-                          disabled={isCompleted || saving}
+                          disabled={saving}
                           placeholder="Search medicine by name or generic name..."
                         />
                       </div>
                       <button
                         type="button"
                         onClick={() => handleAddSelectedMedicine()}
-                        disabled={!selectedMedicine || isCompleted || saving}
+                        disabled={!selectedMedicine || saving}
                         className="flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-xs shrink-0 cursor-pointer"
                         title={selectedMedicine ? `Add ${selectedMedicine.medicine_name} to prescription` : 'Select a medicine first'}
                       >
@@ -799,7 +875,7 @@ export const ConsultationPage = () => {
                         <button
                           type="button"
                           onClick={() => handleAddSelectedMedicine()}
-                          disabled={isCompleted || saving}
+                          disabled={saving}
                           className="flex items-center gap-1 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer shadow-xs"
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -815,9 +891,16 @@ export const ConsultationPage = () => {
                   <div className="space-y-3">
                     {prescriptionMeds.map((med, idx) => (
                       <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-slate-900">{med.medicine_name}</span>
-                          <button onClick={() => removeMed(idx)} className="text-red-400 hover:text-red-600 transition-colors">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900">{med.medicine_name}</span>
+                            {med.dispense_status && med.dispense_status !== 'pending' && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-[10px] font-bold uppercase">
+                                {med.dispense_status.replace(/_/g, ' ')}
+                              </span>
+                            )}
+                          </div>
+                          <button onClick={() => removeMed(idx)} className="text-red-400 hover:text-red-600 transition-colors cursor-pointer">
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
@@ -826,14 +909,37 @@ export const ConsultationPage = () => {
                             <Input value={med.dosage} onChange={e => updateMed(idx, 'dosage', e.target.value)} placeholder="e.g. 1 tab" />
                           </Field>
                           <Field label="Frequency">
-                            <Select value={med.frequency} onChange={e => updateMed(idx, 'frequency', e.target.value)}>
-                              <option>1 time/day</option>
-                              <option>2 times/day</option>
-                              <option>3 times/day</option>
-                              <option>4 times/day</option>
-                              <option>At bedtime</option>
-                              <option>As needed</option>
+                            <Select
+                              value={med.isCustomFrequency ? 'Custom' : (PRESET_FREQUENCIES.includes(med.frequency) ? med.frequency : 'Custom')}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setPrescriptionMeds(prev => prev.map((m, i) => {
+                                  if (i !== idx) return m;
+                                  if (val === 'Custom') {
+                                    return {
+                                      ...m,
+                                      isCustomFrequency: true,
+                                      frequency: PRESET_FREQUENCIES.includes(m.frequency) ? '' : (m.frequency || ''),
+                                    };
+                                  }
+                                  return { ...m, isCustomFrequency: false, frequency: val };
+                                }));
+                              }}
+                            >
+                              {PRESET_FREQUENCIES.map(freq => (
+                                <option key={freq} value={freq}>{freq}</option>
+                              ))}
+                              <option value="Custom">Custom</option>
                             </Select>
+                            {(med.isCustomFrequency || (med.frequency && !PRESET_FREQUENCIES.includes(med.frequency))) && (
+                              <Input
+                                value={med.frequency}
+                                maxLength={50}
+                                onChange={e => updateMed(idx, 'frequency', e.target.value)}
+                                placeholder="e.g. Every 6 hours / 1-0-1"
+                                className="mt-1.5"
+                              />
+                            )}
                           </Field>
                           <Field label="Duration (days)">
                             <Input type="number" value={med.duration_days} onChange={e => updateMed(idx, 'duration_days', parseInt(e.target.value) || 1)} />
@@ -855,11 +961,89 @@ export const ConsultationPage = () => {
                     </button>
                   </div>
                 ) : (
-                  <div className="text-center py-8 text-slate-400">
-                    <Pill className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                  <div className="text-center py-8 text-slate-400 space-y-3">
+                    <Pill className="w-8 h-8 mx-auto opacity-40" />
                     <p className="text-xs">No medicines added yet. Search and add medicines above.</p>
+                    {hasSavedPrescription && (
+                      <button
+                        onClick={handleSavePrescription}
+                        disabled={saving}
+                        className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                      >
+                        {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                        Save Prescription Changes
+                      </button>
+                    )}
                   </div>
                 )}
+
+                {/* Follow-up Recommendation */}
+                <div className="pt-4 border-t border-slate-100 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="followup"
+                      checked={form.followup_recommended}
+                      onChange={e => {
+                        const checked = e.target.checked;
+                        handleFormChange('followup_recommended', checked);
+                        if (!checked) {
+                          setIsCustomFollowupDate(false);
+                        } else if (!isCustomFollowupDate && minPrescriptionDays) {
+                          const autoDate = addDaysToLocalDate(minPrescriptionDays);
+                          if (autoDate) handleFormChange('followup_recommended_date', autoDate);
+                        }
+                      }}
+                      className="rounded text-emerald-600"
+                    />
+                    <label htmlFor="followup" className="text-xs font-bold text-slate-700 cursor-pointer">
+                      Recommend Follow-up?
+                    </label>
+                  </div>
+                  {form.followup_recommended && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-slate-700">Follow-up Date</label>
+                          {minPrescriptionDays && (
+                            isCustomFollowupDate ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsCustomFollowupDate(false);
+                                  const autoDate = addDaysToLocalDate(minPrescriptionDays);
+                                  if (autoDate) handleFormChange('followup_recommended_date', autoDate);
+                                }}
+                                className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                              >
+                                Auto (min {minPrescriptionDays}d)
+                              </button>
+                            ) : (
+                              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                Auto: min {minPrescriptionDays} {minPrescriptionDays === 1 ? 'day' : 'days'}
+                              </span>
+                            )
+                          )}
+                        </div>
+                        <Input
+                          type="date"
+                          value={form.followup_recommended_date}
+                          onChange={e => {
+                            setIsCustomFollowupDate(true);
+                            handleFormChange('followup_recommended_date', e.target.value);
+                          }}
+                        />
+                      </div>
+                      <Field label="Follow-up Instructions">
+                        <Textarea
+                          value={form.followup_instructions}
+                          onChange={e => handleFormChange('followup_instructions', e.target.value)}
+                          placeholder="Instructions for the follow-up visit..."
+                        />
+                      </Field>
+                    </div>
+                  )}
+                </div>
 
                 {/* Previous Prescriptions from Overview */}
                 {overview?.previous_prescriptions?.length > 0 && (
@@ -882,80 +1066,6 @@ export const ConsultationPage = () => {
                         </div>
                       ))}
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ===== TREATMENT PLAN TAB ===== */}
-            {activeTab === 'treatment' && (
-              <div className="space-y-5">
-                <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                  <HeartPulse className="w-4 h-4 text-emerald-600" /> Treatment Plan
-                </h2>
-
-                <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-4">
-                  <h3 className="text-xs font-bold text-slate-700">Add Treatment Plan</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <Field label="Treatment Name" required>
-                      <Input value={treatmentForm.treatment_name} onChange={e => setTreatmentForm(t => ({...t, treatment_name: e.target.value}))} placeholder="e.g. Homeopathic Course 1" />
-                    </Field>
-                    <Field label="Treatment Type">
-                      <Select value={treatmentForm.treatment_type} onChange={e => setTreatmentForm(t => ({...t, treatment_type: e.target.value}))}>
-                        <option value="homeopathy">Homeopathy</option>
-                        <option value="diet">Diet Plan</option>
-                        <option value="lifestyle">Lifestyle Modification</option>
-                        <option value="exercise">Exercise Regimen</option>
-                        <option value="therapy">Therapy</option>
-                        <option value="other">Other</option>
-                      </Select>
-                    </Field>
-                    <Field label="Start Date" required>
-                      <Input type="date" value={treatmentForm.start_date} onChange={e => setTreatmentForm(t => ({...t, start_date: e.target.value}))} />
-                    </Field>
-                    <Field label="Duration" required>
-                      <div className="flex gap-2">
-                        <Input type="number" value={treatmentForm.duration} onChange={e => setTreatmentForm(t => ({...t, duration: e.target.value}))} placeholder="e.g. 30" className="flex-1" />
-                        <Select value={treatmentForm.duration_unit} onChange={e => setTreatmentForm(t => ({...t, duration_unit: e.target.value}))} className="w-28">
-                          <option value="days">Days</option>
-                          <option value="weeks">Weeks</option>
-                          <option value="months">Months</option>
-                        </Select>
-                      </div>
-                    </Field>
-                    <Field label="Frequency">
-                      <Input value={treatmentForm.frequency} onChange={e => setTreatmentForm(t => ({...t, frequency: e.target.value}))} placeholder="e.g. Daily morning dose" />
-                    </Field>
-                    <Field label="Instructions">
-                      <Textarea value={treatmentForm.instructions} onChange={e => setTreatmentForm(t => ({...t, instructions: e.target.value}))} rows={2} placeholder="Patient instructions..." />
-                    </Field>
-                  </div>
-                  <button
-                    onClick={handleSaveTreatment}
-                    disabled={saving}
-                    className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
-                  >
-                    {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                    Add Treatment Plan
-                  </button>
-                </div>
-
-                {/* Added Treatments */}
-                {treatments.length > 0 && (
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Saved Treatment Plans</h3>
-                    {treatments.map(t => (
-                      <div key={t.treatment_id} className="p-3 bg-emerald-50 rounded-xl border border-emerald-100 text-xs">
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <span className="font-bold text-slate-900">{t.treatment_name}</span>
-                            <span className="ml-2 px-1.5 py-0.5 bg-emerald-100 text-emerald-700 rounded text-[10px]">{t.treatment_type}</span>
-                          </div>
-                          <span className="text-slate-500">{t.duration} {t.duration_unit}</span>
-                        </div>
-                        <div className="text-slate-500 mt-1">Start: {t.start_date} → End: {t.end_date}</div>
-                      </div>
-                    ))}
                   </div>
                 )}
               </div>
@@ -989,7 +1099,7 @@ export const ConsultationPage = () => {
                       </div>
                       <div className="bg-slate-50 rounded-xl p-3 text-xs">
                         <div className="text-slate-500 font-medium">Follow-up</div>
-                        <div className="text-slate-900 font-bold mt-1">{summary.followup_recommended ? `Yes — ${summary.followup_recommended_date || 'Date TBD'}` : 'Not Recommended'}</div>
+                        <div className="text-slate-900 font-bold mt-1">{summary.followup_recommended ? `Yes — ${summary.followup_recommended_date ? toLocalDateString(summary.followup_recommended_date) : 'Date TBD'}` : 'Not Recommended'}</div>
                       </div>
                       <div className="bg-slate-50 rounded-xl p-3 text-xs">
                         <div className="text-slate-500 font-medium">PRO Required</div>
@@ -1000,7 +1110,7 @@ export const ConsultationPage = () => {
                     {!isCompleted && (
                       <div className="pt-3 border-t border-slate-100">
                         <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 mb-4">
-                          <strong>⚠️ Before completing:</strong> Ensure Chief Complaint and Primary Diagnosis are filled. This action is irreversible.
+                          <strong>⚠️ Before completing:</strong> Review the clinical details and prescription above before handing off to PRO.
                         </div>
                         <button
                           onClick={handleComplete}
@@ -1016,7 +1126,7 @@ export const ConsultationPage = () => {
                     {isCompleted && (
                       <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 text-center">
                         <CheckCircle className="w-6 h-6 text-emerald-600 mx-auto mb-1.5" />
-                        <strong>Consultation Completed.</strong> Patient has been moved to the PRO Manager queue. All clinical records, prescriptions, and treatment plans remain fully editable.
+                        <strong>Consultation Completed.</strong> Patient has been moved to the PRO Manager queue. All clinical records and prescriptions remain fully editable.
                       </div>
                     )}
                   </div>

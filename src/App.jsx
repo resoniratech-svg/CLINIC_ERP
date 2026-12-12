@@ -35,7 +35,6 @@ import { DoctorPatientsPage } from './pages/doctor/DoctorPatientsPage';
 import { ConsultationPage } from './pages/doctor/ConsultationPage';
 import { ConsultationHistoryPage } from './pages/doctor/ConsultationHistoryPage';
 import { DoctorPrescriptionsPage } from './pages/doctor/DoctorPrescriptionsPage';
-import { TreatmentPlansPage } from './pages/doctor/TreatmentPlansPage';
 import { DoctorTargetsPage } from './pages/doctor/DoctorTargetsPage';
 import { DoctorProfilePage } from './pages/doctor/DoctorProfilePage';
 
@@ -91,6 +90,7 @@ import { RolesPermissionsPage } from './pages/settings/RolesPermissionsPage';
 import { HospitalSettingsPage } from './pages/settings/HospitalSettingsPage';
 import { ProfileSettingsPage } from './pages/settings/ProfileSettingsPage';
 import { CouponManagementPage } from './pages/coupons/CouponManagementPage';
+import { DocumentsPage } from './pages/documents/DocumentsPage';
 import { AuditLogsPage } from './pages/logs/AuditLogsPage';
 import { LoginHistoryPage } from './pages/logs/LoginHistoryPage';
 
@@ -161,6 +161,9 @@ export default function App() {
             <Route path="pharmacy-master/medicine-formularies" element={<MedicineMasterPage />} />
             <Route path="pharmacy-master/medicines" element={<Navigate to="/pharmacy-master/medicine-formularies" replace />} />
             <Route path="pharmacy-master/stock" element={<StockMonitoringPage />} />
+
+            {/* Documents */}
+            <Route path="documents" element={<DocumentsPage />} />
 
             {/* Reports */}
             <Route path="reports" element={<ReportsPage />} />
@@ -323,7 +326,7 @@ export default function App() {
             {/* Clinical Records */}
             <Route path="consultations" element={<ConsultationHistoryPage />} />
             <Route path="prescriptions" element={<DoctorPrescriptionsPage />} />
-            <Route path="treatment-plans" element={<TreatmentPlansPage />} />
+            <Route path="treatment-plans" element={<Navigate to="/doctor/dashboard" replace />} />
 
             {/* Targets (view-only) */}
             <Route path="targets" element={<DoctorTargetsPage />} />
@@ -394,6 +397,7 @@ export default function App() {
               </PermissionGate>
             } />
 
+            <Route path="documents" element={<DocumentsPage />} />
             <Route path="profile" element={<PROProfilePage />} />
           </Route>
 

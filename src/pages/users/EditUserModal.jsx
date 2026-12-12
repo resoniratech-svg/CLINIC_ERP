@@ -104,7 +104,9 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
     responsible_person_number: '',
     responsible_person_relation: '',
     responsible_person_occupation: '',
+    father_name: '',
     father_occupation: '',
+    mother_name: '',
     mother_occupation: '',
     department: '',
     designation: '',
@@ -145,7 +147,9 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         responsible_person_number: '',
         responsible_person_relation: '',
         responsible_person_occupation: '',
+        father_name: '',
         father_occupation: '',
+        mother_name: '',
         mother_occupation: '',
         department: '',
         designation: '',
@@ -174,7 +178,9 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
       responsible_person_number: user.responsible_person_number || '',
       responsible_person_relation: user.responsible_person_relation || '',
       responsible_person_occupation: user.responsible_person_occupation || '',
+      father_name: user.father_name || '',
       father_occupation: user.father_occupation || '',
+      mother_name: user.mother_name || '',
       mother_occupation: user.mother_occupation || '',
       department: user.department || '',
       designation: user.designation || '',
@@ -220,7 +226,9 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
             responsible_person_number: fetchedUser.responsible_person_number !== undefined ? (fetchedUser.responsible_person_number || '') : prev.responsible_person_number,
             responsible_person_relation: fetchedUser.responsible_person_relation !== undefined ? (fetchedUser.responsible_person_relation || '') : prev.responsible_person_relation,
             responsible_person_occupation: fetchedUser.responsible_person_occupation !== undefined ? (fetchedUser.responsible_person_occupation || '') : prev.responsible_person_occupation,
+            father_name: fetchedUser.father_name !== undefined ? (fetchedUser.father_name || '') : prev.father_name,
             father_occupation: fetchedUser.father_occupation !== undefined ? (fetchedUser.father_occupation || '') : prev.father_occupation,
+            mother_name: fetchedUser.mother_name !== undefined ? (fetchedUser.mother_name || '') : prev.mother_name,
             mother_occupation: fetchedUser.mother_occupation !== undefined ? (fetchedUser.mother_occupation || '') : prev.mother_occupation,
             department: fetchedUser.department || prev.department,
             designation: fetchedUser.designation || prev.designation,
@@ -288,7 +296,9 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         responsible_person_number: trimmedRespNumber || null,
         responsible_person_relation: formData.responsible_person_relation.trim() || null,
         responsible_person_occupation: formData.responsible_person_occupation.trim() || null,
+        father_name: formData.father_name.trim() || null,
         father_occupation: formData.father_occupation.trim() || null,
+        mother_name: formData.mother_name.trim() || null,
         mother_occupation: formData.mother_occupation.trim() || null,
         department: formData.department.trim() || null,
         designation: formData.designation.trim() || null,
@@ -504,12 +514,32 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
                   />
                 </div>
                 <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Father Name</label>
+                  <input
+                    type="text"
+                    value={formData.father_name}
+                    onChange={(e) => setFormData({ ...formData, father_name: e.target.value })}
+                    placeholder="e.g. Venkat Rao"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">Father Occupation</label>
                   <input
                     type="text"
                     value={formData.father_occupation}
                     onChange={(e) => setFormData({ ...formData, father_occupation: e.target.value })}
                     placeholder="e.g. Business / Farmer"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Mother Name</label>
+                  <input
+                    type="text"
+                    value={formData.mother_name}
+                    onChange={(e) => setFormData({ ...formData, mother_name: e.target.value })}
+                    placeholder="e.g. Lakshmi Devi"
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>

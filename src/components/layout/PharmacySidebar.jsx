@@ -70,9 +70,6 @@ export const PharmacySidebar = ({ isMobileOpen, onCloseMobile }) => {
             <Building className="w-3.5 h-3.5 text-[#1565C0]" />
             <span className="truncate">{user?.branch_name || 'Karimnagar Main'}</span>
           </div>
-          <span className="text-[10px] font-mono font-bold bg-blue-50 text-[#1565C0] border border-blue-200/60 px-1.5 py-0.5 rounded">
-            {user?.branch_code || 'KRM001'}
-          </span>
         </div>
 
         {/* Navigation Links (Scrollable) */}
