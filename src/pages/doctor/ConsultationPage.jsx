@@ -774,7 +774,7 @@ export const ConsultationPage = () => {
                     <Textarea value={(form.investigations || []).map(i => (typeof i === 'string' ? i : i.name)).join('\n')} onChange={e => handleFormChange('investigations', e.target.value.split('\n').filter(Boolean).map(i => ({ name: i })))} placeholder="Each investigation on a new line..." />
                   </Field>
                   <Field label="Doctor's Private Notes">
-                    <Textarea value={form.doctor_notes} onChange={e => handleFormChange('doctor_notes', e.target.value)} placeholder="Private clinical notes (not shared with Receptionist/PRO)..." />
+                    <Textarea value={form.doctor_notes} onChange={e => handleFormChange('doctor_notes', e.target.value)} placeholder="Private clinical notes (visible to Doctor & PRO)..." />
                   </Field>
                 </div>
 

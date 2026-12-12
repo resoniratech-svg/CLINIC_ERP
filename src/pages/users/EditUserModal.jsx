@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Modal } from '../../components/common/Modal';
 import { MobileInput } from '../../components/common/MobileInput';
+import { StaffPhotoField } from '../../components/common/StaffPhotoField';
 import { isValidMobile } from '../../utils/mobileUtils';
 import { usersApi, settingsApi } from '../../api';
 import { useToast } from '../../context/ToastContext';
@@ -108,6 +109,7 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
     father_occupation: '',
     mother_name: '',
     mother_occupation: '',
+    profile_photo: '',
     department: '',
     designation: '',
     status: 'active',
@@ -151,6 +153,7 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         father_occupation: '',
         mother_name: '',
         mother_occupation: '',
+        profile_photo: '',
         department: '',
         designation: '',
         status: 'active',
@@ -182,6 +185,7 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
       father_occupation: user.father_occupation || '',
       mother_name: user.mother_name || '',
       mother_occupation: user.mother_occupation || '',
+      profile_photo: user.profile_photo || '',
       department: user.department || '',
       designation: user.designation || '',
       status: user.status || 'active',
@@ -230,6 +234,7 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
             father_occupation: fetchedUser.father_occupation !== undefined ? (fetchedUser.father_occupation || '') : prev.father_occupation,
             mother_name: fetchedUser.mother_name !== undefined ? (fetchedUser.mother_name || '') : prev.mother_name,
             mother_occupation: fetchedUser.mother_occupation !== undefined ? (fetchedUser.mother_occupation || '') : prev.mother_occupation,
+            profile_photo: fetchedUser.profile_photo !== undefined ? (fetchedUser.profile_photo || '') : prev.profile_photo,
             department: fetchedUser.department || prev.department,
             designation: fetchedUser.designation || prev.designation,
             status: fetchedUser.status || prev.status,
@@ -300,6 +305,7 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         father_occupation: formData.father_occupation.trim() || null,
         mother_name: formData.mother_name.trim() || null,
         mother_occupation: formData.mother_occupation.trim() || null,
+        profile_photo: formData.profile_photo || null,
         department: formData.department.trim() || null,
         designation: formData.designation.trim() || null,
         status: formData.status,
@@ -353,6 +359,11 @@ export const EditUserModal = ({ isOpen, onClose, user, onUserUpdated }) => {
         <div className="space-y-3">
           <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">Staff Profile Details</h4>
 
+          <StaffPhotoField
+            value={formData.profile_photo}
+            name={formData.full_name}
+            onChange={(nextPhoto) => setFormData((prev) => ({ ...prev, profile_photo: nextPhoto }))}
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">Full Name *</label>

@@ -31,9 +31,17 @@ export const UserDetailsModal = ({ isOpen, onClose, userId }) => {
         <div className="space-y-6 text-xs text-slate-700">
           {/* Header Profile */}
           <div className="flex items-center gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-red-600 text-white font-bold text-lg flex items-center justify-center shadow-xs">
-              {user.full_name?.charAt(0) || 'U'}
-            </div>
+            {user.profile_photo ? (
+              <img
+                src={user.profile_photo}
+                alt={user.full_name}
+                className="w-14 h-14 rounded-2xl object-cover border border-slate-200 shadow-xs shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-red-600 text-white font-bold text-lg flex items-center justify-center shadow-xs shrink-0">
+                {user.full_name?.charAt(0) || 'U'}
+              </div>
+            )}
             <div className="flex-1">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900">{user.full_name}</h3>

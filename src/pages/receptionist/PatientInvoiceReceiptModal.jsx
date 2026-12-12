@@ -95,14 +95,26 @@ export const PatientInvoiceReceiptModal = ({
   );
 
   const formattedDate = currentInvoice?.created_at
-    ? new Date(currentInvoice.created_at).toLocaleDateString('en-IN', {
-        day: '2-digit',
+    ? new Date(currentInvoice.created_at).toLocaleString('en-IN', {
+        day: 'numeric',
         month: 'short',
-        year: 'numeric'
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
       })
-    : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    : new Date().toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      });
 
-  const isConsult = String(currentInvoice?.bill_type || '').toLowerCase() === 'consultation';
+  const billTypeLower = String(currentInvoice?.bill_type || '').toLowerCase();
+  const isConsult = billTypeLower === 'consultation';
+  const isPackage = billTypeLower === 'package';
   const isFreeConsult = isConsult && baseFee === 0 && finalAmount === 0;
   const paymentsList = Array.isArray(currentInvoice?.payments) ? currentInvoice.payments : [];
   const latestPaymentId = currentInvoice?.latest_payment_id || paymentsList[paymentsList.length - 1]?.payment_id;
@@ -126,8 +138,19 @@ export const PatientInvoiceReceiptModal = ({
     age: currentPatient?.age,
     gender: currentPatient?.gender,
     patientMobile: currentPatient?.mobile_number,
+    patientLocation: currentPatient?.location || currentPatient?.village || currentPatient?.city,
+    doctorName: currentInvoice?.doctor_name || currentPatient?.doctor_name,
+    doctorSpecialization: currentInvoice?.specialization || currentPatient?.specialization,
+    billNumber: currentInvoice?.bill_number || receiptNumber,
     receiptNo: receiptNumber,
     dateStr: formattedDate,
+    memoLabel: isConsult ? 'CONSULTATION MEMO' : isPackage ? 'PACKAGE MEMO' : 'TREATMENT MEMO',
+    billTypeLabel: isConsult
+      ? 'Consultation Charges'
+      : isPackage
+      ? 'Package Charges'
+      : 'Treatment Charges',
+    feeCategory: isConsult ? 'Consultation' : isPackage ? 'Package' : 'Treatment',
     feeLabel: isConsult
       ? (isFreeConsult ? 'Consultation Fee (Free Consultation)' : 'Consultation Fee')
       : 'Treatment Fee',
@@ -139,6 +162,7 @@ export const PatientInvoiceReceiptModal = ({
     balanceAmount: dueAmount,
     paymentMethod: currentInvoice?.payment_method || 'Cash',
     grandTotal: finalAmount,
+    items: Array.isArray(currentInvoice?.items) ? currentInvoice.items : [],
     payments: paymentsList,
     cashierName
   };

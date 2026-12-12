@@ -1,9 +1,8 @@
 import React from 'react';
+import { CheckCircle2, User } from 'lucide-react';
 import {
   CLINIC_INFO,
   PAYMENT_RECEIPT_TERMS,
-  formatBranchHeader,
-  parsePhoneLinks,
   sanitizeBranchAddress,
   sanitizeBranchPhone,
   sanitizeBranchEmail
@@ -34,6 +33,7 @@ export function formatPaymentMethodLabel(method) {
     upi: 'UPI',
     cash: 'Cash',
     card: 'Card',
+    net_banking: 'Net Banking',
     razorpay: 'Razorpay',
     bajaj_pay: 'Bajaj Pay'
   };
@@ -55,13 +55,26 @@ function formatAgeLabel(age) {
   const s = String(age).trim();
   if (!s || ['null', 'undefined', 'nan'].includes(s.toLowerCase())) return '';
   const numeric = s.replace(/[^0-9]/g, '');
-  if (numeric) return `${numeric}Y`;
-  return s.toUpperCase().endsWith('Y') ? s : `${s}Y`;
+  if (numeric) return `${numeric} yrs`;
+  return s;
+}
+
+function formatDoctorDisplay(name) {
+  const cleaned = safeText(name, '');
+  if (!cleaned || cleaned === 'Doctor') return 'Attending Physician';
+  return cleaned.startsWith('Dr.') ? cleaned : `Dr. ${cleaned}`;
+}
+
+function formatShortDate(val) {
+  if (!val) return '';
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return String(val);
+  return d.toLocaleDateString('en-IN');
 }
 
 /**
- * Shared A4 portrait Word-style Payment Receipt component.
- * Used across Super Admin, Receptionist, PRO / Billing screens, and Print Preview.
+ * Shared A4 portrait modern Invoice / Payment Receipt component.
+ * Used across Receptionist, PRO / Billing screens, and Print Preview.
  */
 export const PaymentReceiptTemplate = ({
   branchName,
@@ -73,9 +86,16 @@ export const PaymentReceiptTemplate = ({
   age,
   gender,
   patientMobile,
+  patientLocation,
+  doctorName,
+  doctorSpecialization,
+  billNumber,
   receiptNo,
   dateStr,
-  feeLabel = 'Treatment Fee',
+  memoLabel = 'PAYMENT RECEIPT',
+  billTypeLabel = 'Consultation Charges',
+  feeCategory = 'Consultation',
+  feeLabel = 'Consultation Fee',
   baseAmount = 0,
   discountAmount = 0,
   couponCode,
@@ -89,14 +109,16 @@ export const PaymentReceiptTemplate = ({
   cashierName,
   terms = PAYMENT_RECEIPT_TERMS
 }) => {
-  const branchHeader = formatBranchHeader(branchName);
+  const displayBranch = safeText(branchName, CLINIC_INFO.defaultBranchName);
   const resolvedAddress = sanitizeBranchAddress(branchAddress);
   const resolvedPhone = sanitizeBranchPhone(branchPhone);
   const resolvedEmail = sanitizeBranchEmail(branchEmail);
-  const phoneLinks = parsePhoneLinks(resolvedPhone);
 
   const ageLabel = formatAgeLabel(age);
   const genderLabel = gender ? String(gender).trim().toUpperCase() : '';
+  const locationLabel = safeText(patientLocation, '').toUpperCase();
+  const demoParts = [ageLabel, genderLabel, locationLabel].filter(Boolean);
+
   const safeBase = Number.isFinite(Number(baseAmount)) ? Number(baseAmount) : 0;
   const safeDiscount = Number.isFinite(Number(discountAmount)) ? Number(discountAmount) : 0;
   const safeTax = Number.isFinite(Number(taxAmount)) ? Number(taxAmount) : 0;
@@ -104,174 +126,306 @@ export const PaymentReceiptTemplate = ({
   const safeBalance = Math.max(0, Number.isFinite(Number(balanceAmount)) ? Number(balanceAmount) : 0);
   const safeGrandTotal = Number.isFinite(Number(grandTotal)) ? Number(grandTotal) : 0;
 
+  const isPaidFull = safeBalance <= 0.009;
+  const isPartial = !isPaidFull && safePaid > 0;
+
+  const lineItems =
+    Array.isArray(items) && items.length > 0
+      ? items.map((it, idx) => {
+          const itemAmt = Number(it.amount ?? it.standard_fee ?? 0) || 0;
+          const itemDiscount = Number(it.discount_amount ?? 0) || 0;
+          const itemNet =
+            it.net_amount !== undefined
+              ? Number(it.net_amount)
+              : Math.max(0, itemAmt - itemDiscount);
+          return {
+            key: it.id || it.bill_item_id || idx,
+            category: safeText(it.charge_type || feeCategory, feeCategory).replace(/_/g, ' '),
+            description: safeText(it.description || feeLabel, feeLabel),
+            standardFee: itemAmt,
+            discount: itemDiscount,
+            netPayable: itemNet
+          };
+        })
+      : [
+          {
+            key: 'primary-row',
+            category: feeCategory,
+            description: feeLabel,
+            standardFee: safeBase,
+            discount: safeDiscount,
+            netPayable: safeGrandTotal
+          }
+        ];
+
+  const displayPayments =
+    Array.isArray(payments) && payments.length > 0
+      ? payments
+      : safePaid > 0
+      ? [
+          {
+            payment_id: receiptNo,
+            payment_method: paymentMethod,
+            amount: safePaid,
+            payment_date: dateStr
+          }
+        ]
+      : [];
+
   return (
     <div
-      className="wecare-receipt-sheet bg-white text-black mx-auto w-full max-w-[760px] p-5 sm:p-7 border border-slate-300 print:border-none print:p-0 print:max-w-none"
-      style={{ fontFamily: "'Times New Roman', Times, Georgia, serif", color: '#000000' }}
+      className="wecare-receipt-sheet bg-white text-slate-900 mx-auto w-full max-w-[780px] p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs print:shadow-none print:border-none print:rounded-none print:p-0 print:max-w-none"
+      style={{
+        fontFamily:
+          "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+      }}
     >
       {/* 1. HEADER */}
-      <div className="flex items-start gap-4 pb-2.5" style={{ breakInside: 'avoid' }}>
-        <div className="shrink-0 flex items-center justify-center">
-          <img
-            src={CLINIC_INFO.logoSrc}
-            alt={CLINIC_INFO.brandName}
-            className="h-[96px] w-auto object-contain block"
-            onError={(e) => {
-              e.target.onerror = null;
-              e.target.src = CLINIC_INFO.logoFallbackSrc;
-            }}
-          />
-        </div>
-
-        <div className="flex-1 min-w-0 text-center pt-0.5">
-          <h1 className="text-[20px] sm:text-[22px] font-bold uppercase tracking-wide leading-tight text-black m-0">
-            {CLINIC_INFO.receiptClinicTitle}
-          </h1>
-          <div className="text-[16px] sm:text-[17px] font-bold uppercase leading-tight text-black mt-0.5">
-            {branchHeader}
+      <div
+        className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-200"
+        style={{ breakInside: 'avoid' }}
+      >
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0">
+            <img
+              src={CLINIC_INFO.logoSrc}
+              alt={CLINIC_INFO.brandName}
+              className="w-full h-full object-contain block"
+              onError={(e) => {
+                e.target.onerror = null;
+                e.target.src = CLINIC_INFO.logoFallbackSrc;
+              }}
+            />
           </div>
 
-          <div className="text-[11px] leading-[1.35] text-black mt-1.5 break-words">
-            <p className="m-0">{resolvedAddress}</p>
-            <p className="m-0">
-              <span>Phone: </span>
-              {phoneLinks.map((ph, idx) => (
-                <React.Fragment key={`${ph.href}-${idx}`}>
-                  {idx > 0 && <span> / </span>}
-                  <a href={ph.href} className="text-black no-underline hover:underline">
-                    {ph.label}
-                  </a>
-                </React.Fragment>
-              ))}
-            </p>
-            <p className="m-0">
-              <span>Email: </span>
-              <a href={`mailto:${resolvedEmail}`} className="text-black no-underline hover:underline">
+          <div className="min-w-0">
+            <h1 className="text-[18px] sm:text-[19px] font-bold text-slate-900 leading-tight m-0">
+              WeCare Homeopathy Clinics
+            </h1>
+            <div className="text-[12.5px] font-bold text-[#1565C0] mt-0.5">
+              {displayBranch}
+            </div>
+            <p className="text-[10.5px] text-slate-500 mt-1 leading-snug m-0 break-words">
+              {resolvedAddress} • Ph: {resolvedPhone} • Email:{' '}
+              <a href={`mailto:${resolvedEmail}`} className="text-slate-600 no-underline hover:underline">
                 {resolvedEmail}
               </a>
             </p>
           </div>
         </div>
+
+        <div className="sm:text-right shrink-0">
+          <span className="inline-block px-3 py-0.5 rounded-full border border-slate-300 bg-white text-[10px] font-bold uppercase tracking-wider text-slate-700">
+            {memoLabel}
+          </span>
+          <div className="text-[13.5px] font-bold font-mono text-[#1565C0] mt-1.5">
+            {safeText(billNumber || receiptNo, '-')}
+          </div>
+          {dateStr && (
+            <div className="text-[11px] text-slate-500 mt-0.5">{dateStr}</div>
+          )}
+        </div>
       </div>
 
-      {/* 2. TITLE + HORIZONTAL LINE */}
-      <div className="text-center pt-1 pb-2 border-b border-black" style={{ breakInside: 'avoid' }}>
-        <h2 className="text-[15px] font-bold uppercase tracking-wide text-black m-0">
-          PAYMENT RECEIPT
-        </h2>
+      {/* 2. PATIENT DETAILS CARD */}
+      <div
+        className="mt-5 rounded-xl border border-slate-200 bg-white p-4"
+        style={{ breakInside: 'avoid' }}
+      >
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+            <User className="w-3.5 h-3.5 text-slate-400" />
+            <span>Patient Details</span>
+          </div>
+          <div className="text-[15px] font-bold text-slate-900 uppercase break-words">
+            {safeText(patientName, '-')}
+          </div>
+          <div className="text-[12px] text-slate-600 flex flex-wrap gap-x-5 gap-y-0.5">
+            <span>
+              Reg ID:{' '}
+              <span className="font-mono font-bold text-[#1565C0]">
+                {safeText(regNo, '-')}
+              </span>
+            </span>
+            <span>
+              Mobile: <span className="font-mono">{safeText(patientMobile, '-')}</span>
+            </span>
+          </div>
+          {demoParts.length > 0 && (
+            <div className="text-[11.5px] text-slate-500 pt-0.5">
+              {demoParts.join(' • ')}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Optional compact Receipt No / Date */}
-      {(receiptNo || dateStr) && (
-        <div className="flex flex-wrap items-center justify-end gap-4 text-[11px] font-bold text-black pt-2">
-          {receiptNo && <span>Receipt No: {receiptNo}</span>}
-          {dateStr && <span>Date: {dateStr}</span>}
+      {/* 3. CHARGE BREAKDOWN TABLE */}
+      <div
+        className="mt-5 rounded-xl border border-slate-200 overflow-hidden"
+        style={{ breakInside: 'avoid' }}
+      >
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <th className="py-2.5 px-3.5 w-10">#</th>
+              <th className="py-2.5 px-3.5">Charge Category</th>
+              <th className="py-2.5 px-3.5">Description</th>
+              <th className="py-2.5 px-3.5 text-right">Standard Fee</th>
+              <th className="py-2.5 px-3.5 text-right">Discount</th>
+              <th className="py-2.5 px-3.5 text-right">Net Payable</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 text-[12px]">
+            {lineItems.map((row, idx) => (
+              <tr key={row.key}>
+                <td className="py-3 px-3.5 text-slate-500 font-mono">{idx + 1}</td>
+                <td className="py-3 px-3.5 font-bold text-slate-900 capitalize">
+                  {row.category}
+                </td>
+                <td className="py-3 px-3.5 text-slate-700 break-words">
+                  {row.description}
+                </td>
+                <td className="py-3 px-3.5 text-right font-mono text-slate-700">
+                  {formatReceiptCurrency(row.standardFee)}
+                </td>
+                <td className="py-3 px-3.5 text-right font-mono text-red-600 font-semibold">
+                  {row.discount > 0 ? `-${formatReceiptCurrency(row.discount)}` : '—'}
+                </td>
+                <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-900">
+                  {formatReceiptCurrency(row.netPayable)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 4. PAYMENT STATUS & TOTALS CARD */}
+      <div
+        className="mt-5 rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        style={{ breakInside: 'avoid' }}
+      >
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+            Payment Status
+          </div>
+          {isPaidFull ? (
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border border-emerald-400 bg-emerald-50/70 text-emerald-700 text-[12px] font-bold">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>PAID IN FULL</span>
+            </span>
+          ) : isPartial ? (
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border border-amber-400 bg-amber-50/80 text-amber-800 text-[12px] font-bold">
+              <span>PARTIALLY PAID</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border border-red-300 bg-red-50 text-red-700 text-[12px] font-bold">
+              <span>PAYMENT DUE</span>
+            </span>
+          )}
+        </div>
+
+        <div className="min-w-[240px] space-y-1.5 text-[12px]">
+          <div className="flex items-center justify-between gap-6">
+            <span className="text-slate-600">Subtotal:</span>
+            <span className="font-mono text-slate-800">{formatReceiptCurrency(safeBase)}</span>
+          </div>
+          {safeDiscount > 0 && (
+            <div className="flex items-center justify-between gap-6 text-emerald-700">
+              <span>Discount{couponCode ? ` (${couponCode})` : ''}:</span>
+              <span className="font-mono">- {formatReceiptCurrency(safeDiscount)}</span>
+            </div>
+          )}
+          {safeTax > 0 && (
+            <div className="flex items-center justify-between gap-6 text-slate-600">
+              <span>GST / Tax:</span>
+              <span className="font-mono">{formatReceiptCurrency(safeTax)}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-6 pt-1 border-t border-slate-100">
+            <span className="font-bold text-slate-900 text-[13.5px]">Final Total:</span>
+            <span className="font-mono font-bold text-[#1565C0] text-[14.5px]">
+              {formatReceiptCurrency(safeGrandTotal)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-6 text-emerald-700 font-semibold">
+            <span>Amount Paid:</span>
+            <span className="font-mono">{formatReceiptCurrency(safePaid)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-6 text-red-600 font-semibold">
+            <span>Balance Due:</span>
+            <span className="font-mono">{formatReceiptCurrency(safeBalance)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 5. PAYMENT RECEIPTS LIST */}
+      {displayPayments.length > 0 && (
+        <div className="mt-5" style={{ breakInside: 'avoid' }}>
+          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-600 mb-2">
+            Payment Receipts ({displayPayments.length})
+          </div>
+          <div className="space-y-2">
+            {displayPayments.map((p, idx) => (
+              <div
+                key={p.payment_id || idx}
+                className="rounded-xl border border-emerald-200 bg-emerald-50/20 px-4 py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 text-[12.5px] text-slate-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">
+                      Receipt #{p.payment_id || idx + 1}
+                    </strong>{' '}
+                    Via {formatPaymentMethodLabel(p.payment_method || paymentMethod)}
+                  </span>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-mono font-bold text-emerald-700 text-[12.5px]">
+                    {formatReceiptCurrency(p.amount ?? safePaid)}
+                  </div>
+                  {(p.payment_date || dateStr) && (
+                    <div className="text-[10px] text-slate-400">
+                      {formatShortDate(p.payment_date) || dateStr}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* 3. PATIENT DETAILS */}
-      <div className="pt-3 space-y-1 text-[13.5px] leading-snug text-black" style={{ breakInside: 'avoid' }}>
-        <div className="font-bold break-words">
-          Patient&apos;s Name: <span className="font-bold">{safeText(patientName, '-')}</span>
-        </div>
-
-        <div className="font-bold flex flex-wrap gap-x-6 gap-y-0.5">
-          <span>Reg No: {safeText(regNo, '-')}</span>
-          {ageLabel && <span>Age: {ageLabel}</span>}
-        </div>
-
-        {genderLabel && (
-          <div className="font-bold">
-            Gender: {genderLabel}
+      {/* 6. TERMS & CONDITIONS */}
+      {Array.isArray(terms) && terms.length > 0 && (
+        <div
+          className="mt-5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-slate-700"
+          style={{ breakInside: 'avoid' }}
+        >
+          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-700 underline mb-1.5">
+            TERMS &amp; CONDITIONS:
           </div>
-        )}
-      </div>
-
-      {/* 4. PAYMENT DETAILS */}
-      <div className="pt-4 space-y-1 text-[13px] leading-snug text-black font-bold" style={{ breakInside: 'avoid' }}>
-        <div>
-          {feeLabel}: {formatReceiptCurrency(safeBase)}
-        </div>
-
-        {Array.isArray(items) && items.length > 1 && (
-          <div className="pl-3 space-y-0.5 text-[11.5px] font-normal">
-            {items.map((it, idx) => (
-              <div key={it.id || idx} className="break-words">
-                • {safeText(it.description || it.charge_type, 'Service')}: {formatReceiptCurrency(it.amount)}
-              </div>
+          <ul className="list-disc pl-5 space-y-0.5 text-[10px] leading-[1.35] text-slate-600 m-0">
+            {terms.map((line, idx) => (
+              <li key={idx}>{line}</li>
             ))}
-          </div>
-        )}
-
-        {safeDiscount > 0 && (
-          <div>
-            Discount{couponCode ? ` (${couponCode})` : ''}: - {formatReceiptCurrency(safeDiscount)}
-          </div>
-        )}
-
-        {safeTax > 0 && (
-          <div>
-            GST / Tax: {formatReceiptCurrency(safeTax)}
-          </div>
-        )}
-
-        {(safeBalance > 0 || safePaid !== safeGrandTotal) && (
-          <div>
-            Amount Paid: {formatReceiptCurrency(safePaid)}
-          </div>
-        )}
-
-        {Array.isArray(payments) && payments.length > 1 && (
-          <div className="pl-3 space-y-0.5 text-[11.5px] font-normal">
-            {payments.map((p, idx) => (
-              <div key={p.payment_id || idx}>
-                • Payment {p.payment_id ? `#${p.payment_id} ` : ''}(
-                {formatPaymentMethodLabel(p.payment_method)}): {formatReceiptCurrency(p.amount)}
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div>
-          Balance Amount: {formatReceiptCurrency(safeBalance)}
+          </ul>
         </div>
+      )}
 
-        <div>
-          Payment Method: {formatPaymentMethodLabel(paymentMethod)}
-        </div>
-
-        <div>
-          Grand Total: {formatReceiptCurrency(safeGrandTotal)}
-        </div>
-      </div>
-
-      {/* 5. TERMS & CONDITIONS */}
-      <div className="pt-4 text-black">
-        <div className="text-[12.5px] font-bold uppercase underline mb-1.5" style={{ breakInside: 'avoid' }}>
-          TERMS &amp; CONDITIONS:
-        </div>
-        <ul className="list-disc pl-6 space-y-0.5 text-[11px] font-bold leading-[1.32] text-black m-0">
-          {terms.map((line, idx) => (
-            <li key={idx} style={{ breakInside: 'avoid' }}>
-              {line}
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* 6. FOOTER / SIGNATURES */}
+      {/* 7. FOOTER / SIGNATURES */}
       <div
-        className="pt-12 mt-4 flex items-end justify-between gap-4 text-[13px] leading-snug text-black"
+        className="mt-8 pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[11.5px] leading-snug text-slate-700"
         style={{ breakInside: 'avoid' }}
       >
-        <div className="text-left">
-          <div>Patient / Attendants Signature</div>
-          <div className="mt-1">Mobile:</div>
+        <div className="text-left space-y-1">
+          <div className="font-semibold text-slate-800">Patient / Attendants Signature</div>
+          <div>Mobile:</div>
         </div>
 
-        <div className="text-right">
-          <div>Authorized Signatory Cashier</div>
-          <div className="mt-1">Name: {CLINIC_INFO.authorizedCashierName}</div>
+        <div className="text-right space-y-1">
+          <div className="font-semibold text-slate-800">Authorized Signatory Cashier</div>
+          <div>Name: {CLINIC_INFO.authorizedCashierName}</div>
         </div>
       </div>
     </div>
@@ -301,7 +455,7 @@ export const PaymentReceiptPrintStyles = () => (
         max-height: none !important;
         overflow: visible !important;
         background: #ffffff !important;
-        color: #000000 !important;
+        color: #0f172a !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
@@ -323,6 +477,7 @@ export const PaymentReceiptPrintStyles = () => (
       #print-root-receipt .wecare-receipt-sheet {
         border: none !important;
         box-shadow: none !important;
+        border-radius: 0 !important;
         padding: 0 !important;
         max-width: 100% !important;
       }

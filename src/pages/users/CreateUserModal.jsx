@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Modal } from '../../components/common/Modal';
 import { MobileInput } from '../../components/common/MobileInput';
+import { StaffPhotoField } from '../../components/common/StaffPhotoField';
 import { isValidMobile } from '../../utils/mobileUtils';
 import { usersApi, settingsApi } from '../../api';
 import { useToast } from '../../context/ToastContext';
@@ -25,6 +26,7 @@ const getInitialFormData = () => ({
   father_occupation: '',
   mother_name: '',
   mother_occupation: '',
+  profile_photo: '',
   username: '',
   password: '',
   department: 'Front Desk',
@@ -248,6 +250,7 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
         father_occupation: formData.father_occupation.trim() || null,
         mother_name: formData.mother_name.trim() || null,
         mother_occupation: formData.mother_occupation.trim() || null,
+        profile_photo: formData.profile_photo || null,
         role,
         branch_id: 1, // Single branch
       };
@@ -316,6 +319,11 @@ export const CreateUserModal = ({ isOpen, onClose, onUserCreated }) => {
         {/* Section: Personal Information */}
         <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/70 space-y-3">
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">1. Personal Information</h4>
+          <StaffPhotoField
+            value={formData.profile_photo}
+            name={formData.full_name}
+            onChange={(nextPhoto) => setFormData((prev) => ({ ...prev, profile_photo: nextPhoto }))}
+          />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">Full Name *</label>

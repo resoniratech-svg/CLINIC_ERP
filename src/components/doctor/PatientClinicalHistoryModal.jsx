@@ -2,6 +2,8 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { Modal } from '../common/Modal';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { doctorApi } from '../../api';
+import { useAuth } from '../../context/AuthContext';
+import { CLINIC_INFO } from '../../config/clinicInfo';
 import { formatDisplayDate, parse24hTo12hParts } from '../../utils/dateUtils';
 import {
   History,
@@ -75,6 +77,7 @@ export const PatientClinicalHistoryModal = ({
   patientName,
   registrationId,
 }) => {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState('');
@@ -146,6 +149,10 @@ export const PatientClinicalHistoryModal = ({
 
     const pName = patientInfo?.full_name || patientName || 'Patient';
     const pReg = patientInfo?.registration_id || registrationId || `#${patientId}`;
+    const branchDisplay = user?.branch_name || CLINIC_INFO.defaultBranchName;
+    const origin = window.location.origin;
+    const primaryLogoUrl = `${origin}${CLINIC_INFO.logoSrc}`;
+    const fallbackLogoUrl = `${origin}${CLINIC_INFO.logoFallbackSrc}`;
     const allergyText =
       selectedConsult.allergy_status === 'none'
         ? 'No Known Allergies'
@@ -193,11 +200,17 @@ export const PatientClinicalHistoryModal = ({
   <title>Clinical History - ${escapeHtml(pName)}</title>
   <style>
     * { box-sizing: border-box; }
-    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 24px; font-size: 12px; line-height: 1.45; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #059669; padding-bottom: 12px; margin-bottom: 16px; }
-    .brand { font-size: 18px; font-weight: 800; color: #065f46; }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12px; line-height: 1.45; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 16px; }
+    .brand-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .logo-box { width: 48px; height: 48px; border-radius: 10px; border: 1px solid #e2e8f0; background: #fff; padding: 5px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .logo-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .brand { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+    .branch { font-size: 12.5px; font-weight: 700; color: #1565C0; margin-top: 2px; }
+    .clinic-contact { font-size: 10px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+    .memo-pill { display: inline-block; padding: 2px 10px; border-radius: 9999px; border: 1px solid #cbd5e1; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #334155; margin-bottom: 6px; }
     .sub { font-size: 11px; color: #475569; margin-top: 2px; }
-    .meta { text-align: right; font-size: 11px; color: #334155; }
+    .meta { text-align: right; font-size: 11px; color: #334155; flex-shrink: 0; }
     .patient-box { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
     .patient-name { font-size: 14px; font-weight: 700; color: #0f172a; }
     .section { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; page-break-inside: avoid; }
@@ -216,11 +229,20 @@ export const PatientClinicalHistoryModal = ({
 </head>
 <body>
   <div class="header">
-    <div>
-      <div class="brand">WeCare Homeopathy ERP</div>
-      <div class="sub">Patient Clinical History Report</div>
+    <div class="brand-wrap">
+      <div class="logo-box">
+        <img id="clinic-print-logo" src="${escapeHtml(primaryLogoUrl)}" alt="${escapeHtml(CLINIC_INFO.brandName)}" onerror="this.onerror=null;this.src='${escapeHtml(fallbackLogoUrl)}';" />
+      </div>
+      <div>
+        <div class="brand">WeCare Homeopathy Clinics</div>
+        <div class="branch">${escapeHtml(branchDisplay)}</div>
+        <div class="clinic-contact">
+          ${escapeHtml(CLINIC_INFO.fullAddress)} • Ph: ${escapeHtml(CLINIC_INFO.phoneDisplay)} • Email: ${escapeHtml(CLINIC_INFO.email)}
+        </div>
+      </div>
     </div>
     <div class="meta">
+      <div class="memo-pill">Clinical History</div>
       <div><strong>Visit:</strong> ${escapeHtml(formatVisitDateTime(selectedConsult))}</div>
       <div><strong>Doctor:</strong> Dr. ${escapeHtml(selectedConsult.doctor_name || 'Doctor')} (${escapeHtml(formatAppointmentTypeLabel(selectedConsult.appointment_type))})</div>
     </div>
@@ -341,9 +363,21 @@ export const PatientClinicalHistoryModal = ({
     printWin.document.write(html);
     printWin.document.close();
     printWin.focus();
-    setTimeout(() => {
+
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
       printWin.print();
-    }, 250);
+    };
+    const logoEl = printWin.document.getElementById('clinic-print-logo');
+    if (logoEl && !logoEl.complete) {
+      logoEl.onload = triggerPrint;
+      logoEl.onerror = triggerPrint;
+      setTimeout(triggerPrint, 600);
+    } else {
+      setTimeout(triggerPrint, 200);
+    }
   };
 
   return (

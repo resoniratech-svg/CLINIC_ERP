@@ -636,6 +636,11 @@ export const PROPatientOverviewPage = () => {
                 )}
               </div>
 
+              <div className="md:col-span-2 p-3.5 bg-slate-50 rounded-xl space-y-1">
+                <span className="font-bold text-slate-500 uppercase text-[10px]">Doctor&apos;s Private Notes</span>
+                <p className="text-slate-800 whitespace-pre-line">{consultation.doctor_notes || 'None recorded'}</p>
+              </div>
+
               {consultation.pro_required && (
                 <div className="md:col-span-2 p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-1">
                   <span className="font-bold text-amber-800 uppercase text-[10px]">Special PRO Instructions from Doctor</span>
@@ -644,11 +649,6 @@ export const PROPatientOverviewPage = () => {
               )}
             </div>
           )}
-
-          <div className="text-[11px] text-slate-400 bg-slate-50 p-2.5 rounded-xl flex items-center gap-1.5 border border-slate-100">
-            <ShieldAlert className="w-3.5 h-3.5 text-slate-400" />
-            <span>Note: Doctor clinical internal notes are strictly confidential and protected by ERP RBAC.</span>
-          </div>
         </div>
       )}
 

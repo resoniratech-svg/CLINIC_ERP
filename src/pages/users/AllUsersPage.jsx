@@ -177,9 +177,24 @@ export const AllUsersPage = () => {
                 {users.map((u) => (
                   <tr key={u.user_id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900">{u.full_name}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        {u.employee_id} • @{u.username}
+                      <div className="flex items-center gap-2.5">
+                        {u.profile_photo ? (
+                          <img
+                            src={u.profile_photo}
+                            alt={u.full_name}
+                            className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 text-slate-600 font-bold text-[11px] flex items-center justify-center shrink-0">
+                            {u.full_name?.charAt(0)?.toUpperCase() || 'U'}
+                          </div>
+                        )}
+                        <div>
+                          <div className="font-bold text-slate-900">{u.full_name}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">
+                            {u.employee_id} • @{u.username}
+                          </div>
+                        </div>
                       </div>
                     </td>
 

@@ -83,10 +83,26 @@ export const PROInvoiceModal = ({ billId, paymentId = null, initialBill, isOpen,
 
   const dtSource = focusedPayment?.payment_date || bill?.created_at;
   const dateStr = dtSource
-    ? new Date(dtSource).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-    : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    ? new Date(dtSource).toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      })
+    : new Date().toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      });
 
-  const isConsult = String(bill?.bill_type || '').toLowerCase() === 'consultation';
+  const billTypeLower = String(bill?.bill_type || '').toLowerCase();
+  const isConsult = billTypeLower === 'consultation';
+  const isPackage = billTypeLower === 'package';
 
   const receiptProps = bill
     ? {
@@ -99,9 +115,20 @@ export const PROInvoiceModal = ({ billId, paymentId = null, initialBill, isOpen,
         age: bill.age,
         gender: bill.gender,
         patientMobile: bill.mobile_number,
+        patientLocation: bill.village || bill.location || bill.city,
+        doctorName: bill.doctor_name,
+        doctorSpecialization: bill.specialization,
+        billNumber: bill.bill_number || receiptNumber,
         receiptNo: receiptNumber,
         dateStr,
-        feeLabel: isConsult ? 'Consultation Fee' : 'Treatment Fee',
+        memoLabel: isConsult ? 'CONSULTATION MEMO' : isPackage ? 'PACKAGE MEMO' : 'TREATMENT MEMO',
+        billTypeLabel: isConsult
+          ? 'Consultation Charges'
+          : isPackage
+          ? 'Package Charges'
+          : 'Treatment Charges',
+        feeCategory: isConsult ? 'Consultation' : isPackage ? 'Package' : 'Treatment',
+        feeLabel: isConsult ? 'Consultation Fee' : isPackage ? 'Package Fee' : 'Treatment Fee',
         baseAmount,
         discountAmount,
         couponCode: bill.coupon_code,
