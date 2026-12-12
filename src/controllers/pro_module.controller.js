@@ -58,7 +58,7 @@ async function buildPatientVisitScope(patientId, requestedAppointmentId = null) 
            c.primary_diagnosis_text, c.secondary_diagnosis_text,
            c.diagnosis_description, c.investigations, c.followup_recommended,
            c.followup_recommended_date, c.followup_instructions, c.pro_required,
-           c.pro_reason, c.pro_instructions, c.status, c.status as consultation_status, c.created_at
+           c.pro_reason, c.pro_instructions, c.doctor_notes, c.status, c.status as consultation_status, c.created_at
     FROM consultations c
     LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
     LEFT JOIN users u ON d.user_id = u.user_id

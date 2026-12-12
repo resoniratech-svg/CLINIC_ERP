@@ -8,6 +8,19 @@ function cleanOptionalString(val) {
   return trimmed || null;
 }
 
+function validateProfilePhoto(val) {
+  if (val === undefined) return { valid: true, value: undefined };
+  if (val === null || String(val).trim() === '') return { valid: true, value: null };
+  const str = String(val).trim();
+  if (!/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(str)) {
+    return { valid: false, error: 'Profile photo must be a valid JPG, PNG, WEBP, or GIF image' };
+  }
+  if (str.length > 2 * 1024 * 1024) {
+    return { valid: false, error: 'Profile photo size exceeds 2 MB limit' };
+  }
+  return { valid: true, value: str };
+}
+
 async function getUsers(req, res) {
   try {
     const { role, status, search } = req.query;
@@ -16,6 +29,7 @@ async function getUsers(req, res) {
              u.qualification, u.permanent_address, u.current_address,
              u.responsible_person_name, u.responsible_person_number, u.responsible_person_relation,
              u.responsible_person_occupation, u.father_name, u.father_occupation, u.mother_name, u.mother_occupation,
+             u.profile_photo,
              u.username, u.department, u.designation, u.role, u.status, u.last_login_at, u.created_at,
              CASE
                WHEN u.role = 'receptionist' THEN (
@@ -83,6 +97,7 @@ async function getUserById(req, res) {
               qualification, permanent_address, current_address,
               responsible_person_name, responsible_person_number, responsible_person_relation,
               responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
+              profile_photo,
               username, department, designation, reporting_manager_id, branch_id, role, status, must_change_password, last_login_at, created_at
        FROM users WHERE user_id = $1 AND status::text != 'deleted'`,
       [userId]
@@ -131,6 +146,7 @@ async function createUser(req, res) {
       qualification, permanent_address, current_address,
       responsible_person_name, responsible_person_number, responsible_person_relation,
       responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
+      profile_photo,
       username, password, department, designation, reporting_manager_id, role, status
     } = req.body;
 
@@ -150,6 +166,12 @@ async function createUser(req, res) {
       return res.status(400).json(formatResponse(false, null, 'Responsible person number must be exactly 10 digits'));
     }
 
+    const photoCheck = validateProfilePhoto(profile_photo);
+    if (!photoCheck.valid) {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, photoCheck.error));
+    }
+
     const passHash = await bcrypt.hash(password, 10);
     const branchId = req.body.branch_id || req.user.branch_id || 1;
     const cleanRole = role.trim();
@@ -162,9 +184,10 @@ async function createUser(req, res) {
         qualification, permanent_address, current_address,
         responsible_person_name, responsible_person_number, responsible_person_relation,
         responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
+        profile_photo,
         username, password_hash, department, designation, reporting_manager_id,
         branch_id, role, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
       RETURNING user_id, employee_id, full_name, username, role, status
     `, [
       employee_id, full_name, mobile_number, email || null, gender || null, date_of_joining || null,
@@ -172,6 +195,7 @@ async function createUser(req, res) {
       cleanOptionalString(responsible_person_name), cleanResponsibleNumber, cleanOptionalString(responsible_person_relation),
       cleanOptionalString(responsible_person_occupation), cleanOptionalString(father_name), cleanOptionalString(father_occupation),
       cleanOptionalString(mother_name), cleanOptionalString(mother_occupation),
+      photoCheck.value ?? null,
       username, passHash, department || null, designation || null, reporting_manager_id || null,
       branchId, cleanRole, status || 'active'
     ]);
@@ -312,6 +336,7 @@ async function updateUser(req, res) {
       qualification, permanent_address, current_address,
       responsible_person_name, responsible_person_number, responsible_person_relation,
       responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
+      profile_photo,
       department, designation, reporting_manager_id, status
     } = req.body;
 
@@ -326,6 +351,11 @@ async function updateUser(req, res) {
       : undefined;
     if (cleanResponsibleNumber && !isValidMobile(cleanResponsibleNumber)) {
       return res.status(400).json(formatResponse(false, null, 'Responsible person number must be exactly 10 digits'));
+    }
+
+    const photoCheck = validateProfilePhoto(profile_photo);
+    if (!photoCheck.valid) {
+      return res.status(400).json(formatResponse(false, null, photoCheck.error));
     }
 
     const oldUserRes = await db.query(`SELECT * FROM users WHERE user_id = $1`, [userId]);
@@ -345,6 +375,7 @@ async function updateUser(req, res) {
     const nextFatherOccupation = father_occupation !== undefined ? cleanOptionalString(father_occupation) : oldUser.father_occupation;
     const nextMotherName = mother_name !== undefined ? cleanOptionalString(mother_name) : oldUser.mother_name;
     const nextMotherOccupation = mother_occupation !== undefined ? cleanOptionalString(mother_occupation) : oldUser.mother_occupation;
+    const nextProfilePhoto = photoCheck.value !== undefined ? photoCheck.value : oldUser.profile_photo;
 
     await db.query(`
       UPDATE users SET
@@ -363,18 +394,19 @@ async function updateUser(req, res) {
         father_occupation = $13,
         mother_name = $14,
         mother_occupation = $15,
-        department = COALESCE($16, department),
-        designation = COALESCE($17, designation),
-        reporting_manager_id = COALESCE($18, reporting_manager_id),
-        status = COALESCE($19, status),
+        profile_photo = $16,
+        department = COALESCE($17, department),
+        designation = COALESCE($18, designation),
+        reporting_manager_id = COALESCE($19, reporting_manager_id),
+        status = COALESCE($20, status),
         updated_at = now()
-      WHERE user_id = $20
+      WHERE user_id = $21
     `, [
       full_name, mobile_number, email, gender,
       nextQualification, nextPermanentAddress, nextCurrentAddress,
       nextResponsibleName, nextResponsibleNumber, nextResponsibleRelation,
       nextResponsibleOccupation, nextFatherName, nextFatherOccupation,
-      nextMotherName, nextMotherOccupation,
+      nextMotherName, nextMotherOccupation, nextProfilePhoto,
       department, designation, reporting_manager_id, status, userId
     ]);
 

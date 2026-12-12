@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS users (
     father_occupation   VARCHAR(150),
     mother_name         VARCHAR(150),
     mother_occupation   VARCHAR(150),
+    profile_photo       TEXT,
     department          VARCHAR(100),
     designation         VARCHAR(100),
     reporting_manager_id INTEGER REFERENCES users(user_id),

@@ -32,6 +32,7 @@ async function bootstrap() {
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS father_occupation VARCHAR(150)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS mother_name VARCHAR(150)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS mother_occupation VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_photo TEXT");
 
     // Ensure prescription_dispense_slips & bill_items.rx_item_id exist cleanly on boot
     await db.query(`
