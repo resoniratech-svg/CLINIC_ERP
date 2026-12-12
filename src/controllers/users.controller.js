@@ -15,7 +15,7 @@ async function getUsers(req, res) {
       SELECT u.user_id, u.employee_id, u.full_name, u.mobile_number, u.email, u.gender,
              u.qualification, u.permanent_address, u.current_address,
              u.responsible_person_name, u.responsible_person_number, u.responsible_person_relation,
-             u.responsible_person_occupation, u.father_occupation, u.mother_occupation,
+             u.responsible_person_occupation, u.father_name, u.father_occupation, u.mother_name, u.mother_occupation,
              u.username, u.department, u.designation, u.role, u.status, u.last_login_at, u.created_at,
              CASE
                WHEN u.role = 'receptionist' THEN (
@@ -82,7 +82,7 @@ async function getUserById(req, res) {
       `SELECT user_id, employee_id, full_name, mobile_number, email, gender, date_of_joining,
               qualification, permanent_address, current_address,
               responsible_person_name, responsible_person_number, responsible_person_relation,
-              responsible_person_occupation, father_occupation, mother_occupation,
+              responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
               username, department, designation, reporting_manager_id, branch_id, role, status, must_change_password, last_login_at, created_at
        FROM users WHERE user_id = $1 AND status::text != 'deleted'`,
       [userId]
@@ -130,7 +130,7 @@ async function createUser(req, res) {
       employee_id, full_name, mobile_number, email, gender, date_of_joining,
       qualification, permanent_address, current_address,
       responsible_person_name, responsible_person_number, responsible_person_relation,
-      responsible_person_occupation, father_occupation, mother_occupation,
+      responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
       username, password, department, designation, reporting_manager_id, role, status
     } = req.body;
 
@@ -161,16 +161,17 @@ async function createUser(req, res) {
         employee_id, full_name, mobile_number, email, gender, date_of_joining,
         qualification, permanent_address, current_address,
         responsible_person_name, responsible_person_number, responsible_person_relation,
-        responsible_person_occupation, father_occupation, mother_occupation,
+        responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
         username, password_hash, department, designation, reporting_manager_id,
         branch_id, role, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
       RETURNING user_id, employee_id, full_name, username, role, status
     `, [
       employee_id, full_name, mobile_number, email || null, gender || null, date_of_joining || null,
       cleanQualification, cleanOptionalString(permanent_address), cleanOptionalString(current_address),
       cleanOptionalString(responsible_person_name), cleanResponsibleNumber, cleanOptionalString(responsible_person_relation),
-      cleanOptionalString(responsible_person_occupation), cleanOptionalString(father_occupation), cleanOptionalString(mother_occupation),
+      cleanOptionalString(responsible_person_occupation), cleanOptionalString(father_name), cleanOptionalString(father_occupation),
+      cleanOptionalString(mother_name), cleanOptionalString(mother_occupation),
       username, passHash, department || null, designation || null, reporting_manager_id || null,
       branchId, cleanRole, status || 'active'
     ]);
@@ -310,7 +311,7 @@ async function updateUser(req, res) {
       full_name, mobile_number, email, gender,
       qualification, permanent_address, current_address,
       responsible_person_name, responsible_person_number, responsible_person_relation,
-      responsible_person_occupation, father_occupation, mother_occupation,
+      responsible_person_occupation, father_name, father_occupation, mother_name, mother_occupation,
       department, designation, reporting_manager_id, status
     } = req.body;
 
@@ -340,7 +341,9 @@ async function updateUser(req, res) {
     const nextResponsibleNumber = cleanResponsibleNumber !== undefined ? cleanResponsibleNumber : oldUser.responsible_person_number;
     const nextResponsibleRelation = responsible_person_relation !== undefined ? cleanOptionalString(responsible_person_relation) : oldUser.responsible_person_relation;
     const nextResponsibleOccupation = responsible_person_occupation !== undefined ? cleanOptionalString(responsible_person_occupation) : oldUser.responsible_person_occupation;
+    const nextFatherName = father_name !== undefined ? cleanOptionalString(father_name) : oldUser.father_name;
     const nextFatherOccupation = father_occupation !== undefined ? cleanOptionalString(father_occupation) : oldUser.father_occupation;
+    const nextMotherName = mother_name !== undefined ? cleanOptionalString(mother_name) : oldUser.mother_name;
     const nextMotherOccupation = mother_occupation !== undefined ? cleanOptionalString(mother_occupation) : oldUser.mother_occupation;
 
     await db.query(`
@@ -356,19 +359,22 @@ async function updateUser(req, res) {
         responsible_person_number = $9,
         responsible_person_relation = $10,
         responsible_person_occupation = $11,
-        father_occupation = $12,
-        mother_occupation = $13,
-        department = COALESCE($14, department),
-        designation = COALESCE($15, designation),
-        reporting_manager_id = COALESCE($16, reporting_manager_id),
-        status = COALESCE($17, status),
+        father_name = $12,
+        father_occupation = $13,
+        mother_name = $14,
+        mother_occupation = $15,
+        department = COALESCE($16, department),
+        designation = COALESCE($17, designation),
+        reporting_manager_id = COALESCE($18, reporting_manager_id),
+        status = COALESCE($19, status),
         updated_at = now()
-      WHERE user_id = $18
+      WHERE user_id = $20
     `, [
       full_name, mobile_number, email, gender,
       nextQualification, nextPermanentAddress, nextCurrentAddress,
       nextResponsibleName, nextResponsibleNumber, nextResponsibleRelation,
-      nextResponsibleOccupation, nextFatherOccupation, nextMotherOccupation,
+      nextResponsibleOccupation, nextFatherName, nextFatherOccupation,
+      nextMotherName, nextMotherOccupation,
       department, designation, reporting_manager_id, status, userId
     ]);
 

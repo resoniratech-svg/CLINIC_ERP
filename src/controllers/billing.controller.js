@@ -529,6 +529,7 @@ async function downloadReceiptPdf(req, res) {
     const sanitizedPdfContact = sanitizeBranchContact(billRow, settingsOverride);
 
     const isConsult = String(billRow.bill_type || '').toLowerCase() === 'consultation';
+    const isFreeConsult = isConsult && baseAmount === 0 && finalAmount === 0;
     const pdfBuffer = await buildPaymentReceiptPdfBuffer({
       branchName: billRow.branch_name || sanitizedPdfContact.branch_name,
       branchAddress: sanitizedPdfContact.branch_address,
@@ -541,7 +542,9 @@ async function downloadReceiptPdf(req, res) {
       age: billRow.patient_age,
       gender: billRow.patient_gender,
       patientMobile: billRow.patient_mobile,
-      feeLabel: isConsult ? 'Consultation Fee:' : 'Treatment Fee:',
+      feeLabel: isConsult
+        ? (isFreeConsult ? 'Consultation Fee (Free Consultation):' : 'Consultation Fee:')
+        : 'Treatment Fee:',
       baseAmount,
       discountAmount,
       couponCode: billRow.coupon_code || null,

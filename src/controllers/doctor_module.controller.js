@@ -385,31 +385,43 @@ async function getPatientOverview(req, res) {
 
     // Previous Consultations History
     const consultsRes = await db.query(`
-      SELECT c.*, md.name as primary_diagnosis_name, u.full_name as doctor_name
+      SELECT c.*,
+             md.name as primary_diagnosis_name,
+             sd.name as secondary_diagnosis_name,
+             u.full_name as doctor_name,
+             TO_CHAR(a.appointment_date, 'YYYY-MM-DD') as appointment_date,
+             a.appointment_time::text as appointment_time,
+             a.appointment_type
       FROM consultations c
+      LEFT JOIN appointments a ON c.appointment_id = a.appointment_id
       LEFT JOIN master_diagnoses md ON c.primary_diagnosis_id = md.id
+      LEFT JOIN master_diagnoses sd ON c.secondary_diagnosis_id = sd.id
       JOIN doctors d ON c.doctor_id = d.doctor_id
       JOIN users u ON d.user_id = u.user_id
       WHERE c.patient_id = $1 AND c.status = 'completed'
-      ORDER BY c.created_at DESC LIMIT 10
+      ORDER BY COALESCE(a.appointment_date, c.created_at::date) DESC, c.created_at DESC
+      LIMIT 50
     `, [patientId]);
 
     // Previous Prescriptions
     const prescRes = await db.query(`
-      SELECT pr.id as prescription_id, pr.created_at, u.full_name as doctor_name,
+      SELECT pr.id as prescription_id, pr.consultation_id, pr.created_at, u.full_name as doctor_name,
              json_agg(json_build_object(
                'medicine_name', mm.medicine_name,
                'dosage', pi.dosage,
+               'frequency', pi.frequency,
+               'duration_days', pi.duration_days,
+               'route', pi.route,
                'quantity', pi.quantity
-             )) as medicines
+             ) ORDER BY pi.id ASC) as medicines
       FROM prescriptions pr
       JOIN doctors d ON pr.doctor_id = d.doctor_id
       JOIN users u ON d.user_id = u.user_id
       JOIN prescription_items pi ON pr.id = pi.prescription_id
       JOIN medicine_master mm ON pi.medicine_id = mm.id
       WHERE pr.patient_id = $1
-      GROUP BY pr.id, pr.created_at, u.full_name
-      ORDER BY pr.created_at DESC LIMIT 10
+      GROUP BY pr.id, pr.consultation_id, pr.created_at, u.full_name
+      ORDER BY pr.created_at DESC LIMIT 50
     `, [patientId]);
 
     // Previous Treatment Plans
@@ -520,9 +532,6 @@ async function updateConsultation(req, res) {
     if (docId && consult.doctor_id !== docId && req.user.role !== 'super_admin') {
       return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot edit another doctor consultation'));
     }
-    if (consult.status === 'completed') {
-      return res.status(422).json(formatResponse(false, null, 'Cannot modify a completed consultation'));
-    }
 
     const {
       present_illness, previous_medical_history, previous_treatment_history, surgical_history, family_history, current_medications, other_history,
@@ -533,6 +542,9 @@ async function updateConsultation(req, res) {
       investigations, followup_recommended, followup_recommended_date, followup_instructions,
       pro_required, pro_reason, pro_priority, pro_instructions, doctor_notes
     } = req.body;
+
+    const hasFollowupDate = Object.prototype.hasOwnProperty.call(req.body, 'followup_recommended_date');
+    const clearFollowupDate = followup_recommended === false || (hasFollowupDate && !followup_recommended_date);
 
     // Server-side BMI calculation
     let calculatedBmi = null;
@@ -583,7 +595,7 @@ async function updateConsultation(req, res) {
         diagnosis_notes = COALESCE($37, diagnosis_notes),
         investigations = COALESCE($38::jsonb, investigations),
         followup_recommended = COALESCE($39, followup_recommended),
-        followup_recommended_date = COALESCE($40, followup_recommended_date),
+        followup_recommended_date = CASE WHEN $47 THEN NULL ELSE COALESCE($40, followup_recommended_date) END,
         followup_instructions = COALESCE($41, followup_instructions),
         pro_required = COALESCE($42, pro_required),
         pro_reason = COALESCE($43, pro_reason),
@@ -591,7 +603,7 @@ async function updateConsultation(req, res) {
         pro_instructions = COALESCE($45, pro_instructions),
         doctor_notes = COALESCE($46, doctor_notes),
         updated_at = now()
-      WHERE consultation_id = $47
+      WHERE consultation_id = $48
       RETURNING *
     `, [
       present_illness || null, previous_medical_history || null, previous_treatment_history || null, surgical_history || null, family_history || null, current_medications || null, other_history || null,
@@ -604,6 +616,7 @@ async function updateConsultation(req, res) {
       investigations ? JSON.stringify(investigations) : null,
       followup_recommended !== undefined ? followup_recommended : null, followup_recommended_date || null, followup_instructions || null,
       pro_required !== undefined ? pro_required : null, pro_reason || null, pro_priority || null, pro_instructions || null, doctor_notes || null,
+      clearFollowupDate,
       consultId
     ]);
 
@@ -650,9 +663,9 @@ async function createPrescription(req, res) {
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
-    const { consultation_id, medicines } = req.body;
+    const { consultation_id, medicines, allow_empty } = req.body;
 
-    if (!consultation_id || !medicines || !Array.isArray(medicines) || medicines.length === 0) {
+    if (!consultation_id || !Array.isArray(medicines) || (medicines.length === 0 && !allow_empty)) {
       await client.query('ROLLBACK');
       return res.status(400).json(formatResponse(false, null, 'consultation_id and non-empty medicines array are required'));
     }
@@ -671,10 +684,6 @@ async function createPrescription(req, res) {
       await client.query('ROLLBACK');
       return res.status(403).json(formatResponse(false, null, 'Forbidden: Cannot create prescription for another doctor consultation'));
     }
-    if (consult.status === 'completed') {
-      await client.query('ROLLBACK');
-      return res.status(422).json(formatResponse(false, null, 'Cannot add prescription to a completed consultation'));
-    }
 
     // Check if prescription already exists for this consultation / appointment
     const existingRxRes = await client.query(
@@ -682,7 +691,47 @@ async function createPrescription(req, res) {
       [consult.consultation_id, consult.appointment_id]
     );
 
+    // Handle explicit clearing of all medicines when doctor removes every item
+    if (medicines.length === 0 && allow_empty) {
+      if (existingRxRes.rows.length === 0) {
+        await client.query('COMMIT');
+        return res.json(formatResponse(true, { prescription: null, items: [] }, 'No prescription to clear'));
+      }
+
+      const rxIds = existingRxRes.rows.map(r => r.id);
+      const lockedRes = await client.query(
+        `SELECT pi.id, mm.medicine_name, pi.dispense_status, pi.dispensed_quantity,
+                EXISTS(
+                  SELECT 1 FROM bill_items bi
+                  JOIN bills b ON bi.bill_id = b.bill_id
+                  WHERE bi.rx_item_id = pi.id
+                    AND COALESCE(b.status::text, '') NOT IN ('cancelled', 'refunded')
+                ) AS is_billed
+         FROM prescription_items pi
+         LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
+         WHERE pi.prescription_id = ANY($1::int[])`,
+        [rxIds]
+      );
+      const lockedItem = lockedRes.rows.find(
+        r => r.is_billed || ['dispensed', 'partially_dispensed'].includes(r.dispense_status) || (parseInt(r.dispensed_quantity, 10) || 0) > 0
+      );
+      if (lockedItem) {
+        await client.query('ROLLBACK');
+        return res.status(409).json(
+          formatResponse(false, null, `Cannot remove "${lockedItem.medicine_name || 'medicine'}" because it has already been dispensed or billed`)
+        );
+      }
+
+      await client.query(`DELETE FROM prescription_items WHERE prescription_id = ANY($1::int[])`, [rxIds]);
+      await client.query(`DELETE FROM prescriptions WHERE id = ANY($1::int[])`, [rxIds]);
+      await client.query('COMMIT');
+
+      res.locals.auditEntry = { module: 'Doctor Prescription', action: 'Clear Prescription', recordId: rxIds[0], newValue: { consultation_id: consult.consultation_id, items: [] } };
+      return res.json(formatResponse(true, { prescription: null, items: [] }, 'Prescription cleared successfully'));
+    }
+
     let prescription;
+    let existingItems = [];
     if (existingRxRes.rows.length > 0) {
       prescription = existingRxRes.rows[0];
       prescription.prescription_id = prescription.id;
@@ -694,10 +743,23 @@ async function createPrescription(req, res) {
         WHERE id = $5
       `, [consult.consultation_id, consult.appointment_id, consult.patient_id, consult.doctor_id, prescription.id]);
 
-      // Delete previous items so they are cleanly replaced by the current medicines list
-      await client.query(`DELETE FROM prescription_items WHERE prescription_id = $1`, [prescription.id]);
+      const existingItemsRes = await client.query(
+        `SELECT pi.*, mm.medicine_name,
+                EXISTS(
+                  SELECT 1 FROM bill_items bi
+                  JOIN bills b ON bi.bill_id = b.bill_id
+                  WHERE bi.rx_item_id = pi.id
+                    AND COALESCE(b.status::text, '') NOT IN ('cancelled', 'refunded')
+                ) AS is_billed
+         FROM prescription_items pi
+         LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
+         WHERE pi.prescription_id = $1
+         ORDER BY pi.id ASC`,
+        [prescription.id]
+      );
+      existingItems = existingItemsRes.rows;
 
-      // If any extraneous duplicate prescriptions exist for this consultation/appointment, remove them
+      // If any extraneous duplicate prescriptions exist without billed/dispensed items, remove them
       if (existingRxRes.rows.length > 1) {
         const extraRxIds = existingRxRes.rows.slice(1).map(r => r.id);
         await client.query(`DELETE FROM prescription_items WHERE prescription_id = ANY($1::int[])`, [extraRxIds]);
@@ -716,37 +778,146 @@ async function createPrescription(req, res) {
       prescription.prescription_id = prescription.id;
     }
 
-    const insertedItems = [];
+    // Reconcile incoming medicines against existing items in place to preserve rx_item_id links and dispensing history
+    const usedExistingIds = new Set();
+    const matchedEntries = medicines.map(item => {
+      const medId = parseInt(item.medicine_id || item.id, 10);
+      const itemId = item.item_id ? parseInt(item.item_id, 10) : null;
+      let match = null;
+      if (itemId) {
+        match = existingItems.find(ei => ei.id === itemId && ei.medicine_id === medId && !usedExistingIds.has(ei.id));
+      }
+      if (!match && medId) {
+        match = existingItems.find(ei => ei.medicine_id === medId && !usedExistingIds.has(ei.id));
+      }
+      if (match) usedExistingIds.add(match.id);
+      return { item, medId, match };
+    });
 
-    for (const item of medicines) {
-      const medId = item.medicine_id || item.id;
-      const itemRes = await client.query(`
-        INSERT INTO prescription_items (
-          prescription_id, medicine_id, dosage, quantity, frequency, route, duration_days, timing, food_instruction, special_instructions
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        RETURNING *
-      `, [
-        prescription.id,
-        medId,
-        item.dosage || '1 tab',
-        parseInt(item.quantity) || 1,
-        item.frequency || null,
-        item.route || 'oral',
-        item.duration_days ? parseInt(item.duration_days) : null,
-        item.timing || null,
-        item.food_instruction || null,
-        item.special_instructions || null
-      ]);
-      insertedItems.push(itemRes.rows[0]);
+    const removedItems = existingItems.filter(ei => !usedExistingIds.has(ei.id));
+    for (const rem of removedItems) {
+      const isDispensed = ['dispensed', 'partially_dispensed'].includes(rem.dispense_status) || (parseInt(rem.dispensed_quantity, 10) || 0) > 0;
+      if (isDispensed || rem.is_billed) {
+        await client.query('ROLLBACK');
+        return res.status(409).json(
+          formatResponse(false, null, `Cannot remove "${rem.medicine_name || 'medicine'}" because it has already been dispensed or billed`)
+        );
+      }
+    }
+    if (removedItems.length > 0) {
+      await client.query(`DELETE FROM prescription_items WHERE id = ANY($1::int[])`, [removedItems.map(r => r.id)]);
+    }
+
+    const savedItems = [];
+
+    for (const { item, medId, match } of matchedEntries) {
+      const nextDosage = item.dosage || '1 tab';
+      const nextQty = parseInt(item.quantity, 10) || 1;
+      const nextFreq = item.frequency || null;
+      const nextRoute = item.route || 'oral';
+      const nextDuration = item.duration_days ? parseInt(item.duration_days, 10) : null;
+      const nextTiming = item.timing || null;
+      const nextFood = item.food_instruction || null;
+      const nextSpecial = item.special_instructions || null;
+
+      if (match) {
+        const dispensedQty = parseInt(match.dispensed_quantity, 10) || 0;
+        if (nextQty < dispensedQty) {
+          await client.query('ROLLBACK');
+          return res.status(409).json(
+            formatResponse(false, null, `Quantity for "${match.medicine_name || 'medicine'}" cannot be less than already dispensed quantity (${dispensedQty})`)
+          );
+        }
+
+        let nextDispenseStatus = match.dispense_status;
+        if (match.dispense_status === 'dispensed' && nextQty > dispensedQty) {
+          nextDispenseStatus = 'partially_dispensed';
+        }
+
+        const itemRes = await client.query(`
+          UPDATE prescription_items
+          SET dosage = $1,
+              quantity = $2,
+              frequency = $3,
+              route = $4,
+              duration_days = $5,
+              timing = $6,
+              food_instruction = $7,
+              special_instructions = $8,
+              dispense_status = $9
+          WHERE id = $10
+          RETURNING *
+        `, [
+          nextDosage,
+          nextQty,
+          nextFreq,
+          nextRoute,
+          nextDuration,
+          nextTiming,
+          nextFood,
+          nextSpecial,
+          nextDispenseStatus,
+          match.id
+        ]);
+        savedItems.push(itemRes.rows[0]);
+      } else {
+        const itemRes = await client.query(`
+          INSERT INTO prescription_items (
+            prescription_id, medicine_id, dosage, quantity, frequency, route, duration_days, timing, food_instruction, special_instructions
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          RETURNING *
+        `, [
+          prescription.id,
+          medId,
+          nextDosage,
+          nextQty,
+          nextFreq,
+          nextRoute,
+          nextDuration,
+          nextTiming,
+          nextFood,
+          nextSpecial
+        ]);
+        savedItems.push(itemRes.rows[0]);
+      }
+    }
+
+    // Recalculate prescription-level pharmacy_status when items are added/modified
+    if (savedItems.length > 0 && prescription.pharmacy_status !== 'cancelled') {
+      const fullyDispensedCount = savedItems.filter(i => i.dispense_status === 'dispensed').length;
+      const anyDispensed = savedItems.some(
+        i => ['dispensed', 'partially_dispensed'].includes(i.dispense_status) || (parseInt(i.dispensed_quantity, 10) || 0) > 0
+      );
+      const nextPharmacyStatus = fullyDispensedCount === savedItems.length
+        ? 'dispensed'
+        : anyDispensed
+          ? 'partially_dispensed'
+          : 'pending';
+
+      if (nextPharmacyStatus !== prescription.pharmacy_status) {
+        const rxStatRes = await client.query(
+          `UPDATE prescriptions SET pharmacy_status = $1 WHERE id = $2 RETURNING *`,
+          [nextPharmacyStatus, prescription.id]
+        );
+        if (rxStatRes.rows.length > 0) {
+          prescription = rxStatRes.rows[0];
+          prescription.prescription_id = prescription.id;
+        }
+      }
     }
 
     await client.query('COMMIT');
 
-    res.locals.auditEntry = { module: 'Doctor Prescription', action: 'Create Prescription', recordId: prescription.id, newValue: prescription };
+    res.locals.auditEntry = {
+      module: 'Doctor Prescription',
+      action: existingRxRes.rows.length > 0 ? 'Update Prescription' : 'Create Prescription',
+      recordId: prescription.id,
+      newValue: prescription
+    };
     return res.status(201).json(formatResponse(true, {
       prescription,
-      items: insertedItems
-    }, 'Prescription created successfully'));
+      items: savedItems
+    }, existingRxRes.rows.length > 0 ? 'Prescription updated successfully' : 'Prescription created successfully'));
 
   } catch (err) {
     await client.query('ROLLBACK');
@@ -1268,7 +1439,10 @@ async function saveDraft(req, res) {
     }
 
     if (consult.status === 'completed') {
-      return res.status(400).json(formatResponse(false, null, 'Consultation is already completed. Edits are locked.'));
+      await db.query(`
+        UPDATE consultations SET updated_at = now() WHERE consultation_id = $1
+      `, [consultId]);
+      return res.json(formatResponse(true, { consultation_id: consultId, status: 'completed' }, 'Consultation changes saved successfully.'));
     }
 
     // Persist draft status and ensure appointment stays in_consultation
@@ -1340,14 +1514,6 @@ async function completeConsultation(req, res) {
           VALUES ($1, $2, $3, $4, $5, $6, $7)
         `, [rxId, medId, item.dosage || '1 tab', item.frequency || '1/day', item.route || 'oral', days, qty]);
       }
-    }
-
-    // Business Rule: Require Chief Complaint and Primary Diagnosis for completion
-    if (!consult.chief_complaint) {
-      return res.status(422).json(formatResponse(false, null, 'Validation error: Chief complaint is required to complete consultation'));
-    }
-    if (!consult.primary_diagnosis_id && !consult.primary_diagnosis_text) {
-      return res.status(422).json(formatResponse(false, null, 'Validation error: Primary diagnosis is required to complete consultation'));
     }
 
     // Transition consultation status to completed
@@ -1461,7 +1627,7 @@ async function getConsultationDetails(req, res) {
 
     // Fetch prescriptions for this consultation
     const prescRes = await db.query(`
-      SELECT pr.id as prescription_id, pr.created_at,
+      SELECT pr.id as prescription_id, pr.created_at, pr.pharmacy_status,
              json_agg(json_build_object(
                'item_id', pi.id,
                'medicine_id', pi.medicine_id,
@@ -1470,13 +1636,15 @@ async function getConsultationDetails(req, res) {
                'quantity', pi.quantity,
                'frequency', pi.frequency,
                'route', pi.route,
-               'duration_days', pi.duration_days
-             )) as medicines
+               'duration_days', pi.duration_days,
+               'dispense_status', pi.dispense_status,
+               'dispensed_quantity', pi.dispensed_quantity
+             ) ORDER BY pi.id ASC) as medicines
       FROM prescriptions pr
       JOIN prescription_items pi ON pr.id = pi.prescription_id
       JOIN medicine_master mm ON pi.medicine_id = mm.id
       WHERE pr.consultation_id = $1
-      GROUP BY pr.id, pr.created_at
+      GROUP BY pr.id, pr.created_at, pr.pharmacy_status
       ORDER BY pr.id ASC
     `, [consultId]);
 

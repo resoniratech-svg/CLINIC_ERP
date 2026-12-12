@@ -9,6 +9,8 @@ async function bootstrap() {
     await db.query("ALTER TYPE user_status ADD VALUE IF NOT EXISTS 'deleted'");
     await db.query("ALTER TYPE appointment_status ADD VALUE IF NOT EXISTS 'checked_in'");
     await db.query("ALTER TYPE appointment_status ADD VALUE IF NOT EXISTS 'in_consultation'");
+    await db.query("ALTER TYPE appointment_type ADD VALUE IF NOT EXISTS 'pickup'");
+    await db.query("ALTER TYPE appointment_type ADD VALUE IF NOT EXISTS 'courier'");
     await db.query("ALTER TABLE outbound_leads ADD COLUMN IF NOT EXISTS serial_no VARCHAR(100)");
     await db.query("ALTER TABLE outbound_leads ADD COLUMN IF NOT EXISTS problem TEXT");
     await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS village_id INTEGER");
@@ -26,7 +28,9 @@ async function bootstrap() {
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_number VARCHAR(15)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_relation VARCHAR(50)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS responsible_person_occupation VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS father_name VARCHAR(150)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS father_occupation VARCHAR(150)");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS mother_name VARCHAR(150)");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS mother_occupation VARCHAR(150)");
 
     // Ensure prescription_dispense_slips & bill_items.rx_item_id exist cleanly on boot
@@ -67,6 +71,29 @@ async function bootstrap() {
     await db.query("ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS branch_id INTEGER REFERENCES branches(branch_id) DEFAULT 1");
     // Ensure packages.prescription_id exists (also in package_prescription_integration migration)
     await db.query("ALTER TABLE packages ADD COLUMN IF NOT EXISTS prescription_id INTEGER REFERENCES prescriptions(id) ON DELETE SET NULL");
+
+    // Ensure shared Super Admin & PRO documents table exists
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS documents (
+        document_id      SERIAL PRIMARY KEY,
+        branch_id        INTEGER NOT NULL DEFAULT 1 REFERENCES branches(branch_id),
+        title            VARCHAR(200) NOT NULL,
+        category         VARCHAR(100),
+        notes            TEXT,
+        file_name        VARCHAR(255) NOT NULL,
+        mime_type        VARCHAR(150) NOT NULL,
+        file_size        INTEGER NOT NULL,
+        file_data        BYTEA NOT NULL,
+        uploaded_by      INTEGER NOT NULL REFERENCES users(user_id),
+        uploaded_by_role VARCHAR(50) NOT NULL,
+        status           VARCHAR(20) NOT NULL DEFAULT 'active',
+        deleted_by       INTEGER REFERENCES users(user_id),
+        deleted_at       TIMESTAMPTZ,
+        created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `);
+    await db.query("CREATE INDEX IF NOT EXISTS idx_documents_branch_status ON documents(branch_id, status, created_at DESC)");
 
     // Ensure password_reset_requests table exists for non-super-admin staff
     await db.query(`

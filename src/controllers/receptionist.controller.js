@@ -2036,20 +2036,18 @@ async function createAppointment(req, res) {
     let createdBill = null;
     let createdPayment = null;
 
-    // Handle initial consultation billing if payment requested or consultation_fee passed
-    if (collect_payment || consultation_fee !== undefined || payment_method) {
-      let defaultFee = parseFloat(doc.new_consultation_fee || 500);
-      if (apptType === 'renewal') defaultFee = parseFloat(doc.renewal_consultation_fee || 300);
-      if (apptType === 'followup') defaultFee = parseFloat(doc.followup_consultation_fee || 200);
-
-      let baseFee = defaultFee;
-      if (consultation_fee !== undefined && consultation_fee !== null && consultation_fee !== '') {
-        const parsedFee = parseFloat(consultation_fee);
-        if (!isNaN(parsedFee) && parsedFee >= 0) {
-          baseFee = parsedFee;
-        }
+    // Handle initial consultation billing only when fee > 0 (followup, pickup, courier, renewal are zero-fee by default)
+    const isZeroFeeType = ['followup', 'pickup', 'courier', 'renewal'].includes(apptType);
+    const defaultFee = isZeroFeeType ? 0 : parseFloat(doc.new_consultation_fee || 500);
+    let baseFee = defaultFee;
+    if (consultation_fee !== undefined && consultation_fee !== null && consultation_fee !== '') {
+      const parsedFee = parseFloat(consultation_fee);
+      if (!isNaN(parsedFee) && parsedFee >= 0) {
+        baseFee = parsedFee;
       }
+    }
 
+    if ((collect_payment || consultation_fee !== undefined || payment_method) && baseFee > 0) {
       const discount = discount_amount ? Math.max(0, parseFloat(discount_amount)) : 0;
       const finalFee = Math.max(0, baseFee - discount);
       const isPaid = collect_payment !== false;

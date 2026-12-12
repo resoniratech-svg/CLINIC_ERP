@@ -21,7 +21,7 @@ DO $$ BEGIN
         CREATE TYPE patient_type AS ENUM ('new','existing');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'appointment_type') THEN
-        CREATE TYPE appointment_type AS ENUM ('new','renewal','followup');
+        CREATE TYPE appointment_type AS ENUM ('new','renewal','followup','pickup','courier');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'appointment_status') THEN
         CREATE TYPE appointment_status AS ENUM ('scheduled','completed','cancelled','no_show');
@@ -107,7 +107,9 @@ CREATE TABLE IF NOT EXISTS users (
     responsible_person_number VARCHAR(15),
     responsible_person_relation VARCHAR(50),
     responsible_person_occupation VARCHAR(150),
+    father_name         VARCHAR(150),
     father_occupation   VARCHAR(150),
+    mother_name         VARCHAR(150),
     mother_occupation   VARCHAR(150),
     department          VARCHAR(100),
     designation         VARCHAR(100),
@@ -803,3 +805,25 @@ CREATE TABLE IF NOT EXISTS super_admin_password_recovery (
 CREATE INDEX IF NOT EXISTS idx_sa_recovery_user_id ON super_admin_password_recovery(user_id);
 CREATE INDEX IF NOT EXISTS idx_sa_recovery_status ON super_admin_password_recovery(recovery_status);
 CREATE INDEX IF NOT EXISTS idx_sa_recovery_created_at ON super_admin_password_recovery(created_at);
+
+-- SHARED DOCUMENTS MODULE (SUPER ADMIN & PRO PORTAL)
+CREATE TABLE IF NOT EXISTS documents (
+    document_id      SERIAL PRIMARY KEY,
+    branch_id        INTEGER NOT NULL DEFAULT 1 REFERENCES branches(branch_id),
+    title            VARCHAR(200) NOT NULL,
+    category         VARCHAR(100),
+    notes            TEXT,
+    file_name        VARCHAR(255) NOT NULL,
+    mime_type        VARCHAR(150) NOT NULL,
+    file_size        INTEGER NOT NULL,
+    file_data        BYTEA NOT NULL,
+    uploaded_by      INTEGER NOT NULL REFERENCES users(user_id),
+    uploaded_by_role VARCHAR(50) NOT NULL,
+    status           VARCHAR(20) NOT NULL DEFAULT 'active',
+    deleted_by       INTEGER REFERENCES users(user_id),
+    deleted_at       TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_documents_branch_status ON documents(branch_id, status, created_at DESC);
