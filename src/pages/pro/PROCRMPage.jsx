@@ -15,7 +15,8 @@ import {
   Package,
   DollarSign,
   Wallet,
-  X
+  X,
+  Filter
 } from 'lucide-react';
 import { proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
@@ -209,6 +210,7 @@ export const PROCRMPage = () => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [callStatusFilter, setCallStatusFilter] = useState('all');
 
   // Modals
   const [showCallModal, setShowCallModal] = useState(false);
@@ -577,62 +579,109 @@ export const PROCRMPage = () => {
       {loading ? (
         <LoadingSpinner label={`Loading CRM ${activeTab}...`} />
       ) : activeTab === 'calls' ? (
-        !Array.isArray(data) || data.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
-            <PhoneCall className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-            <p className="text-sm font-bold text-slate-600">No calls logged today</p>
-            <p className="text-xs text-slate-400 mt-1">Click "+ Log Call" to record an inbound or outbound call outcome.</p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs text-slate-600">
-              <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <tr>
-                  <th className="py-3.5 px-4">Time</th>
-                  <th className="py-3.5 px-4">Patient</th>
-                  <th className="py-3.5 px-4">Type</th>
-                  <th className="py-3.5 px-4">Purpose</th>
-                  <th className="py-3.5 px-4">Call Status</th>
-                  <th className="py-3.5 px-4">Callback Details</th>
-                  <th className="py-3.5 px-4">Remarks</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.map(c => (
-                  <tr key={c.call_id} className="hover:bg-slate-50/70 transition">
-                    <td className="py-3.5 px-4 whitespace-nowrap text-slate-500">
-                      {c.created_at ? new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <Link to={`/pro/patients/${c.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
-                        {c.patient_name || `Patient #${c.patient_id}`}
-                      </Link>
-                    </td>
-                    <td className="py-3.5 px-4 capitalize">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        c.interaction_type === 'inbound' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
-                      }`}>
-                        {c.interaction_type}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 capitalize font-medium text-slate-800">
-                      {c.call_purpose?.replace('_', ' ')}
-                    </td>
-                    <td className="py-3.5 px-4 capitalize">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                        {c.call_status?.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 font-medium text-slate-600 whitespace-nowrap">
-                      {formatCallback(c.callback_date, c.callback_time)}
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate">{c.remarks || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
+        (() => {
+          const callsList = Array.isArray(data) ? data : [];
+          const filteredCalls = callStatusFilter === 'all'
+            ? callsList
+            : callsList.filter((c) => String(c.call_status || '').toLowerCase() === callStatusFilter);
+
+          if (callsList.length === 0) {
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
+                <PhoneCall className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <p className="text-sm font-bold text-slate-600">No calls logged today</p>
+                <p className="text-xs text-slate-400 mt-1">Click "+ Log Call" to record an inbound or outbound call outcome.</p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 bg-white px-4 py-2.5 rounded-2xl border border-slate-200/80 shadow-xs">
+                <span className="text-xs font-bold text-slate-600">
+                  Showing {filteredCalls.length} of {callsList.length} call{callsList.length === 1 ? '' : 's'}
+                </span>
+                <div className="relative">
+                  <Filter className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
+                  <select
+                    value={callStatusFilter}
+                    onChange={(e) => setCallStatusFilter(e.target.value)}
+                    aria-label="Filter by call status"
+                    className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700 focus:border-[#1565C0] focus:outline-none cursor-pointer"
+                  >
+                    <option value="all">All Call Statuses</option>
+                    <option value="connected">Connected</option>
+                    <option value="interested">Interested</option>
+                    <option value="not_interested">Not Interested</option>
+                    <option value="busy">Busy</option>
+                    <option value="switched_off">Switched Off</option>
+                    <option value="not_connected">Not Connected</option>
+                    <option value="callback_requested">Callback Requested</option>
+                    <option value="appointment_booked">Appointment Booked</option>
+                    <option value="followup_required">Followup Required</option>
+                    <option value="completed">Completed</option>
+                    <option value="closed">Closed</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                {filteredCalls.length === 0 ? (
+                  <div className="p-10 text-center text-xs text-slate-400">
+                    No calls found with status "{callStatusFilter.replace(/_/g, ' ')}".
+                  </div>
+                ) : (
+                  <table className="w-full text-left text-xs text-slate-600">
+                    <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      <tr>
+                        <th className="py-3.5 px-4">Time</th>
+                        <th className="py-3.5 px-4">Patient</th>
+                        <th className="py-3.5 px-4">Type</th>
+                        <th className="py-3.5 px-4">Purpose</th>
+                        <th className="py-3.5 px-4">Call Status</th>
+                        <th className="py-3.5 px-4">Callback Details</th>
+                        <th className="py-3.5 px-4">Remarks</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredCalls.map(c => (
+                        <tr key={c.call_id} className="hover:bg-slate-50/70 transition">
+                          <td className="py-3.5 px-4 whitespace-nowrap text-slate-500">
+                            {c.created_at ? new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <Link to={`/pro/patients/${c.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
+                              {c.patient_name || `Patient #${c.patient_id}`}
+                            </Link>
+                          </td>
+                          <td className="py-3.5 px-4 capitalize">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              c.interaction_type === 'inbound' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                            }`}>
+                              {c.interaction_type}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 capitalize font-medium text-slate-800">
+                            {c.call_purpose?.replace('_', ' ')}
+                          </td>
+                          <td className="py-3.5 px-4 capitalize">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                              {c.call_status?.replace('_', ' ')}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 font-medium text-slate-600 whitespace-nowrap">
+                            {formatCallback(c.callback_date, c.callback_time)}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate">{c.remarks || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          );
+        })()
       ) : activeTab === 'followups' ? (
         !Array.isArray(data) || data.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
@@ -706,10 +755,10 @@ export const PROCRMPage = () => {
         )
       ) : activeTab === 'renewals' ? (
         <div className="space-y-6">
-          {/* Expiring / Expired Packages section */}
+          {/* Expiring / Medicine Renewal Reminder Packages section */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
             <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between">
-              <span>Packages Expiring within 7 Days or Expired ({(data.expired_packages || []).length})</span>
+              <span>Package &amp; Medicine Renewal Reminders ({(data.expired_packages || []).length})</span>
             </h3>
             {(data.expired_packages || []).length === 0 ? (
               <p className="text-xs text-slate-400 py-3 text-center">No packages currently due for renewal.</p>
@@ -717,10 +766,27 @@ export const PROCRMPage = () => {
               <div className="divide-y divide-slate-100">
                 {data.expired_packages.map(p => (
                   <div key={p.package_id} className="py-3 flex items-center justify-between flex-wrap gap-2 text-xs">
-                    <div>
-                      <div className="font-bold text-slate-900">{p.package_name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        Patient: <Link to={`/pro/patients/${p.patient_id}`} className="font-bold text-[#1565C0] hover:underline">{p.patient_name}</Link> • Validity Ended: <span className="text-red-600 font-bold">{p.to_date}</span>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-900">{p.package_name}</span>
+                        {p.is_med_renewal_due && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            Medicine Renewal Reminder • {p.min_med_duration_days}d least duration
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>
+                          Patient: <Link to={`/pro/patients/${p.patient_id}`} className="font-bold text-[#1565C0] hover:underline">{p.patient_name}</Link>
+                        </span>
+                        {p.is_med_renewal_due && p.med_renewal_date && (
+                          <span>
+                            • Medicine Renewal Date: <span className="text-amber-700 font-bold">{p.med_renewal_date}</span>
+                          </span>
+                        )}
+                        <span>
+                          • Package Ends: <span className={p.is_pkg_expiring ? 'text-red-600 font-bold' : 'text-slate-700 font-semibold'}>{p.to_date}</span>
+                        </span>
                       </div>
                     </div>
                     <button
@@ -788,13 +854,20 @@ export const PROCRMPage = () => {
           </div>
         </div>
       ) : activeTab === 'dues' ? (
-        !Array.isArray(data) || data.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
-            <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-            <p className="text-sm font-bold text-slate-600">No Outstanding Dues</p>
-            <p className="text-xs text-slate-400 mt-1">All patient bills are fully paid. Outstanding balances will appear here automatically.</p>
-          </div>
-        ) : (
+        (() => {
+          const openDues = Array.isArray(data)
+            ? data.filter((d) => parseFloat(d.due_amount || 0) > 0)
+            : [];
+          if (openDues.length === 0) {
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
+                <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <p className="text-sm font-bold text-slate-600">No Outstanding Dues</p>
+                <p className="text-xs text-slate-400 mt-1">All patient bills are fully paid. Outstanding balances will appear here automatically.</p>
+              </div>
+            );
+          }
+          return (
           <div className="space-y-4">
             {/* Summary bar */}
             <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex items-center justify-between flex-wrap gap-3">
@@ -805,12 +878,12 @@ export const PROCRMPage = () => {
                 <div>
                   <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Outstanding</p>
                   <p className="text-lg font-black text-red-600">
-                    {formatCurrency(data.reduce((sum, d) => sum + parseFloat(d.due_amount || 0), 0))}
+                    {formatCurrency(openDues.reduce((sum, d) => sum + parseFloat(d.due_amount || 0), 0))}
                   </p>
                 </div>
               </div>
               <span className="text-xs font-bold text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
-                {data.length} patient{data.length !== 1 ? 's' : ''} with dues
+                {openDues.length} patient{openDues.length !== 1 ? 's' : ''} with dues
               </span>
             </div>
 
@@ -827,7 +900,7 @@ export const PROCRMPage = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.map(d => (
+                  {openDues.map(d => (
                     <tr key={d.id} className="hover:bg-slate-50/70 transition">
                       <td className="py-3.5 px-4">
                         <Link to={`/pro/patients/${d.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
@@ -864,7 +937,8 @@ export const PROCRMPage = () => {
               </table>
             </div>
           </div>
-        )
+          );
+        })()
       ) : activeTab === 'acq' ? (
         !Array.isArray(data) || data.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
@@ -877,26 +951,49 @@ export const PROCRMPage = () => {
               <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Patient</th>
-                  <th className="py-3.5 px-4">Renewal Date</th>
+                  <th className="py-3.5 px-4">Package / Plan</th>
+                  <th className="py-3.5 px-4">Completed / Renewal Date</th>
+                  <th className="py-3.5 px-4">Due Amount</th>
                   <th className="py-3.5 px-4">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.map(a => (
-                  <tr key={a.acq_id || a.id} className="hover:bg-slate-50/70 transition">
-                    <td className="py-3.5 px-4">
-                      <Link to={`/pro/patients/${a.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
-                        {a.patient_name || `Patient #${a.patient_id}`}
-                      </Link>
-                    </td>
-                    <td className="py-3.5 px-4 font-mono">{a.renewal_date || '—'}</td>
-                    <td className="py-3.5 px-4 capitalize">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
-                        {a.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {data.map(a => {
+                  const isPkgDue = a.source_type === 'package_due';
+                  return (
+                    <tr key={isPkgDue ? `pkg-due-${a.package_id}` : (a.acq_id || a.id)} className="hover:bg-slate-50/70 transition">
+                      <td className="py-3.5 px-4">
+                        <Link to={`/pro/patients/${a.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
+                          {a.patient_name || `Patient #${a.patient_id}`}
+                        </Link>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {isPkgDue ? (
+                          <div>
+                            <span className="font-semibold text-slate-800 block">{a.package_name}</span>
+                            <span className="text-[10px] text-slate-400">
+                              {a.duration_days ? `${a.duration_days} Days` : a.package_type}
+                              {a.bill_number ? ` • ${a.bill_number}` : ''}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-600">{a.frequency || 'Monthly Plan'}</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono">{a.renewal_date || a.end_date || '—'}</td>
+                      <td className="py-3.5 px-4 font-mono font-bold text-red-600">
+                        {isPkgDue ? formatCurrency(a.due_amount) : '—'}
+                      </td>
+                      <td className="py-3.5 px-4 capitalize">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          isPkgDue ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
+                        }`}>
+                          {a.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -920,17 +1017,22 @@ export const PROCRMPage = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.map(o => (
-                  <tr key={o.oc_nr_id || o.id} className="hover:bg-slate-50/70 transition">
+                  <tr key={o.oc_nr_id ? `ocnr-${o.oc_nr_id}` : `consult-${o.patient_id}-${o.id}`} className="hover:bg-slate-50/70 transition">
                     <td className="py-3.5 px-4 text-slate-500">
-                      {o.marked_at ? new Date(o.marked_at).toLocaleDateString() : '—'}
+                      {o.marked_at ? new Date(o.marked_at).toLocaleDateString('en-IN') : '—'}
                     </td>
                     <td className="py-3.5 px-4">
                       <Link to={`/pro/patients/${o.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
                         {o.patient_name || `Patient #${o.patient_id}`}
                       </Link>
+                      {(o.registration_id || o.mobile_number || o.doctor_name) && (
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          {[o.registration_id, o.mobile_number, o.doctor_name ? `Dr. ${o.doctor_name}` : null].filter(Boolean).join(' • ')}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 uppercase font-bold text-slate-900">{o.classification}</td>
-                    <td className="py-3.5 px-4 text-slate-700 capitalize">{o.reason?.replace('_', ' ') || 'Not given'}</td>
+                    <td className="py-3.5 px-4 text-slate-700 capitalize">{o.reason?.replace(/_/g, ' ') || 'Not given'}</td>
                   </tr>
                 ))}
               </tbody>

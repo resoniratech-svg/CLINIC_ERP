@@ -25,6 +25,7 @@ import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { MedicineSelector } from '../../components/doctor/MedicineSelector';
 import { useToast } from '../../context/ToastContext';
 import { PROInvoiceModal } from './PROInvoiceModal';
+import { PROPaymentModal } from '../../components/common/PROPaymentModal';
 import { formatCurrency, roundMoney, safeSubtract } from '../../utils/moneyUtils';
 
 const PACKAGE_TYPES = [
@@ -48,12 +49,16 @@ export const PROPackagesPage = () => {
   // Prescription Selector & Item State
   const [prescriptionMeds, setPrescriptionMeds] = useState([]);
   const [selectedMedicine, setSelectedMedicine] = useState(null);
+  const [patientPrescriptions, setPatientPrescriptions] = useState({ current: null, previous: [] });
+  const [loadingPatientPrescriptions, setLoadingPatientPrescriptions] = useState(false);
 
   // Package Modals State
   const [viewingPackagePrescription, setViewingPackagePrescription] = useState(null);
   const [viewingPackageDetails, setViewingPackageDetails] = useState(null);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+  const [paymentModalBill, setPaymentModalBill] = useState(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   // Searchable Patient Selector State
   const [selectedPatient, setSelectedPatient] = useState(null);
@@ -80,7 +85,8 @@ export const PROPackagesPage = () => {
     package_amount: '',
     discount_amount: '0',
     payment_status: 'pending',
-    remarks: ''
+    remarks: '',
+    generate_bill: true,
   });
 
   const fetchPackages = async () => {
@@ -104,6 +110,35 @@ export const PROPackagesPage = () => {
   useEffect(() => {
     fetchPackages();
   }, [urlPatientId, statusFilter]);
+
+  useEffect(() => {
+    const pId = parseInt(form.patient_id, 10);
+    if (!pId || isNaN(pId)) {
+      setPatientPrescriptions({ current: null, previous: [] });
+      return;
+    }
+    let isMounted = true;
+    setLoadingPatientPrescriptions(true);
+    proApi.getPatientOverview(pId)
+      .then((res) => {
+        if (!isMounted || !res?.success || !res.data) return;
+        const currentRx = res.data.current_visit?.prescription || null;
+        const allRx = Array.isArray(res.data.history?.prescriptions) ? res.data.history.prescriptions : [];
+        const previousRx = allRx.filter(
+          (pr) => !currentRx || Number(pr.prescription_id) !== Number(currentRx.prescription_id)
+        );
+        setPatientPrescriptions({ current: currentRx, previous: previousRx });
+      })
+      .catch(() => {
+        if (isMounted) setPatientPrescriptions({ current: null, previous: [] });
+      })
+      .finally(() => {
+        if (isMounted) setLoadingPatientPrescriptions(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [form.patient_id]);
 
   // Handle URL patient_id pre-population
   useEffect(() => {
@@ -236,6 +271,47 @@ export const PROPackagesPage = () => {
     }
   };
 
+  const mapDoctorMedToPackageMed = (med) => {
+    const duration = parseInt(med.duration_days, 10) || 1;
+    const qty = parseInt(med.quantity, 10) || 1;
+    return {
+      medicine_id: med.medicine_id || med.id,
+      medicine_name: med.medicine_name || `Medicine #${med.medicine_id}`,
+      generic_name: med.generic_name || '',
+      strength: med.strength || '',
+      dosage: med.dosage || '1 tab',
+      frequency: med.frequency || '1 time/day',
+      duration_days: duration,
+      quantity: qty,
+      route: med.route || 'oral'
+    };
+  };
+
+  const handleAttachDoctorMedicine = (med) => {
+    const medId = med.medicine_id || med.id;
+    if (prescriptionMeds.some(m => Number(m.medicine_id) === Number(medId))) {
+      showToast(`${med.medicine_name || 'Medicine'} is already added to this prescription`, 'info');
+      return;
+    }
+    setPrescriptionMeds(prev => [...prev, mapDoctorMedToPackageMed(med)]);
+    showToast(`Added ${med.medicine_name || 'medicine'} to package prescription`, 'success');
+  };
+
+  const handleAttachAllDoctorMeds = (rx) => {
+    const items = Array.isArray(rx?.items) ? rx.items : [];
+    if (items.length === 0) return;
+    const existingIds = new Set(prescriptionMeds.map(m => Number(m.medicine_id)));
+    const toAdd = items
+      .filter(it => !existingIds.has(Number(it.medicine_id || it.id)))
+      .map(mapDoctorMedToPackageMed);
+    if (toAdd.length === 0) {
+      showToast('All medicines from this visit are already added', 'info');
+      return;
+    }
+    setPrescriptionMeds(prev => [...prev, ...toAdd]);
+    showToast(`Added ${toAdd.length} medicine${toAdd.length === 1 ? '' : 's'} to package prescription`, 'success');
+  };
+
   const handleAddSelectedMedicine = (medToUse = null) => {
     const med = medToUse || selectedMedicine;
     if (!med) {
@@ -249,9 +325,6 @@ export const PROPackagesPage = () => {
       return;
     }
 
-    const defaultDuration = getPackageDefaultDuration(form.package_type);
-    const defaultQty = defaultDuration * 1; // 1 tab, 1 time/day default
-
     setPrescriptionMeds(prev => [...prev, {
       medicine_id: med.id,
       medicine_name: med.medicine_name,
@@ -259,8 +332,8 @@ export const PROPackagesPage = () => {
       strength: med.strength || '',
       dosage: '1 tab',
       frequency: '1 time/day',
-      duration_days: defaultDuration,
-      quantity: defaultQty,
+      duration_days: 1,
+      quantity: 1,
       route: 'oral'
     }]);
 
@@ -269,26 +342,9 @@ export const PROPackagesPage = () => {
   };
 
   const updatePrescriptionMed = (idx, field, val) => {
-    setPrescriptionMeds(prev => prev.map((m, i) => {
-      if (i !== idx) return m;
-      const updated = { ...m, [field]: val };
-      if (field === 'duration_days') {
-        const days = parseInt(val) || 0;
-        let timesPerDay = 1;
-        if (updated.frequency.includes('2')) timesPerDay = 2;
-        else if (updated.frequency.includes('3')) timesPerDay = 3;
-        else if (updated.frequency.includes('4')) timesPerDay = 4;
-        updated.quantity = days * timesPerDay;
-      } else if (field === 'frequency') {
-        const days = parseInt(updated.duration_days) || 0;
-        let timesPerDay = 1;
-        if (val.includes('2')) timesPerDay = 2;
-        else if (val.includes('3')) timesPerDay = 3;
-        else if (val.includes('4')) timesPerDay = 4;
-        updated.quantity = days * timesPerDay;
-      }
-      return updated;
-    }));
+    setPrescriptionMeds(prev => prev.map((m, i) => (
+      i === idx ? { ...m, [field]: val } : m
+    )));
   };
 
   const removePrescriptionMed = (idx) => {
@@ -339,11 +395,17 @@ export const PROPackagesPage = () => {
 
     setSubmitting(true);
     try {
+      const pkgAmtNum = Math.max(0, parseFloat(form.package_amount) || 0);
+      const discAmtNum = Math.max(0, parseFloat(form.discount_amount || 0) || 0);
+      const patientDisplayName = selectedPatient?.full_name || selectedPatient?.patient_name || 'Patient';
+
       const res = await proApi.createPackage({
         ...form,
         patient_id: pid,
-        package_amount: parseFloat(form.package_amount),
-        discount_amount: parseFloat(form.discount_amount || 0),
+        package_amount: pkgAmtNum,
+        discount_amount: discAmtNum,
+        generate_bill: Boolean(form.generate_bill),
+        collect_payment: false,
         prescription_items: prescriptionMeds.map(m => ({
           medicine_id: m.medicine_id,
           dosage: m.dosage.trim(),
@@ -355,7 +417,14 @@ export const PROPackagesPage = () => {
       });
 
       if (res.success) {
-        showToast('Package created and enrolled successfully' + (prescriptionMeds.length > 0 ? ' with prescription' : ''), 'success');
+        const createdBill = res.data?.bill || null;
+        const createdInvoiceId = res.data?.invoice_id || createdBill?.bill_id;
+        showToast(
+          createdInvoiceId
+            ? 'Package enrolled and invoice generated! Please select payment method.'
+            : 'Package created and enrolled successfully' + (prescriptionMeds.length > 0 ? ' with prescription' : ''),
+          'success'
+        );
         setShowCreateModal(false);
         setIsSelectorOpen(false);
         setSelectedPatient(null);
@@ -371,9 +440,22 @@ export const PROPackagesPage = () => {
           package_amount: '',
           discount_amount: '0',
           payment_status: 'pending',
-          remarks: ''
+          remarks: '',
+          generate_bill: true,
         });
         fetchPackages();
+
+        if (createdBill && parseFloat(createdBill.final_amount || 0) > 0) {
+          setPaymentModalBill({
+            ...createdBill,
+            patient_name: patientDisplayName,
+            paid_amount: 0,
+          });
+          setShowPaymentModal(true);
+        } else if (createdInvoiceId) {
+          setSelectedInvoiceId(createdInvoiceId);
+          setShowInvoiceModal(true);
+        }
       }
     } catch (err) {
       showToast(err.response?.data?.message || err.message || 'Failed to create package', 'error');
@@ -769,6 +851,112 @@ export const PROPackagesPage = () => {
                 )}
               </div>
 
+              {/* Doctor Prescriptions (Present & Previous Visits) for Selected Patient */}
+              {form.patient_id && (
+                <div className="p-3.5 rounded-xl border border-blue-200/80 bg-blue-50/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black text-[#1565C0] uppercase tracking-wider flex items-center gap-1.5">
+                      <Pill className="w-3.5 h-3.5" />
+                      <span>Doctor&apos;s Prescribed Medicines (Present &amp; Previous Visits)</span>
+                    </span>
+                    {loadingPatientPrescriptions && (
+                      <RefreshCw className="w-3.5 h-3.5 text-[#1565C0] animate-spin shrink-0" />
+                    )}
+                  </div>
+
+                  {loadingPatientPrescriptions ? (
+                    <p className="text-[11px] text-slate-500 py-1">Loading patient prescriptions...</p>
+                  ) : !patientPrescriptions.current && patientPrescriptions.previous.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 italic py-1">
+                      No doctor prescriptions recorded for this patient yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                      {[
+                        ...(patientPrescriptions.current
+                          ? [{ ...patientPrescriptions.current, _isCurrent: true }]
+                          : []),
+                        ...patientPrescriptions.previous.map(pr => ({ ...pr, _isCurrent: false }))
+                      ].map((rx) => {
+                        const rxItems = Array.isArray(rx.items) ? rx.items : [];
+                        return (
+                          <div
+                            key={rx.prescription_id}
+                            className={`p-2.5 rounded-xl border bg-white space-y-2 ${
+                              rx._isCurrent ? 'border-emerald-300' : 'border-slate-200'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                    rx._isCurrent
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {rx._isCurrent ? 'Present Visit' : 'Previous Visit'}
+                                </span>
+                                <span className="font-bold text-slate-800">
+                                  {rx.created_at ? new Date(rx.created_at).toLocaleDateString('en-IN') : '—'}
+                                </span>
+                                <span className="text-slate-500">
+                                  • {rx.doctor_name ? (String(rx.doctor_name).startsWith('Dr.') ? rx.doctor_name : `Dr. ${rx.doctor_name}`) : 'Doctor'}
+                                </span>
+                              </div>
+
+                              {rxItems.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAttachAllDoctorMeds(rx)}
+                                  className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
+                                >
+                                  + Add All
+                                </button>
+                              )}
+                            </div>
+
+                            {rxItems.length === 0 ? (
+                              <div className="text-[10px] text-slate-400 italic">No medicine items in this prescription.</div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {rxItems.map((it, idx) => {
+                                  const isAdded = prescriptionMeds.some(
+                                    (m) => Number(m.medicine_id) === Number(it.medicine_id || it.id)
+                                  );
+                                  return (
+                                    <button
+                                      key={it.id || `${rx.prescription_id}-${idx}`}
+                                      type="button"
+                                      onClick={() => handleAttachDoctorMedicine(it)}
+                                      disabled={isAdded}
+                                      title={isAdded ? 'Already added to package' : 'Click to add this medicine to package'}
+                                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] transition ${
+                                        isAdded
+                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                                          : 'bg-slate-50 hover:bg-blue-50 border-slate-200 hover:border-blue-300 text-slate-700 cursor-pointer'
+                                      }`}
+                                    >
+                                      <span className="font-bold text-slate-900">{it.medicine_name || `Medicine #${it.medicine_id}`}</span>
+                                      <span className="text-slate-500">
+                                        ({it.dosage || '1 tab'} • {it.frequency || '—'}{it.duration_days ? ` • ${it.duration_days}d` : ''})
+                                      </span>
+                                      <span className="font-bold text-[#1565C0]">
+                                        {isAdded ? '✓ Added' : '+ Add'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">Package Name *</label>
                 <input
@@ -1039,6 +1227,37 @@ export const PROPackagesPage = () => {
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-[#1565C0] focus:ring-2 focus:ring-[#1565C0]/20 outline-none"
                 />
               </div>
+
+              {/* Package Invoice Generation Summary */}
+              {(() => {
+                const rawAmt = Math.max(0, parseFloat(form.package_amount) || 0);
+                const rawDisc = Math.max(0, parseFloat(form.discount_amount) || 0);
+                const netTotal = Math.max(0, rawAmt - rawDisc);
+                return (
+                  <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer text-xs font-black text-slate-800 uppercase tracking-wider">
+                        <input
+                          type="checkbox"
+                          checked={form.generate_bill}
+                          onChange={(e) => setForm(prev => ({ ...prev, generate_bill: e.target.checked }))}
+                          className="rounded border-slate-300 text-[#1565C0] focus:ring-[#1565C0]"
+                        />
+                        <Receipt className="w-3.5 h-3.5 text-[#1565C0]" />
+                        <span>Generate Invoice &amp; Record Payment</span>
+                      </label>
+                      <span className="text-xs font-black font-mono text-[#1565C0]">
+                        Net Payable: {formatCurrency(netTotal)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      {form.generate_bill
+                        ? 'Enrolls the package, generates the invoice, and opens Record Payment so you can choose the payment method.'
+                        : 'Enrolls the package as Unbilled (you can generate the invoice later).'}
+                    </p>
+                  </div>
+                );
+              })()}
             </form>
 
             {/* Modal Actions Footer */}
@@ -1346,6 +1565,28 @@ export const PROPackagesPage = () => {
           </div>
         </div>
       )}
+
+      {/* Record Payment Modal opened immediately after Package Invoice creation */}
+      <PROPaymentModal
+        isOpen={showPaymentModal}
+        billId={paymentModalBill?.bill_id}
+        bill={paymentModalBill}
+        onPaymentRecorded={() => {
+          const paidBillId = paymentModalBill?.bill_id;
+          setShowPaymentModal(false);
+          setPaymentModalBill(null);
+          showToast('Payment recorded successfully!', 'success');
+          fetchPackages();
+          if (paidBillId) {
+            setSelectedInvoiceId(paidBillId);
+            setShowInvoiceModal(true);
+          }
+        }}
+        onClose={() => {
+          setShowPaymentModal(false);
+          setPaymentModalBill(null);
+        }}
+      />
 
       {/* Printable Invoice Modal */}
       <PROInvoiceModal

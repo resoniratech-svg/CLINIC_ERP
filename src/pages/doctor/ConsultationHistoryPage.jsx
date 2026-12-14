@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { doctorApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { Modal } from '../../components/common/Modal';
 import { useToast } from '../../context/ToastContext';
 import { getTodayDateString } from '../../utils/dateUtils';
-import { ClipboardList, Search, Pencil, Filter, RefreshCw } from 'lucide-react';
+import { ClipboardList, Search, Pencil, Filter, RefreshCw, AlertTriangle } from 'lucide-react';
 
 const statusColors = {
   draft: 'bg-amber-100 text-amber-700',
@@ -15,6 +16,8 @@ export const ConsultationHistoryPage = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [consultations, setConsultations] = useState([]);
+  const [clarifications, setClarifications] = useState([]);
+  const [activeClarificationModal, setActiveClarificationModal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const todayStr = getTodayDateString();
@@ -29,8 +32,12 @@ export const ConsultationHistoryPage = () => {
       const params = {};
       if (dateFilter) params.date = dateFilter;
       if (statusFilter) params.status = statusFilter;
-      const res = await doctorApi.getConsultationHistory(params);
-      if (res.success) setConsultations(res.data || []);
+      const [res, clarRes] = await Promise.allSettled([
+        doctorApi.getConsultationHistory(params),
+        doctorApi.getClarifications({ status: 'open' }),
+      ]);
+      if (res.status === 'fulfilled' && res.value?.success) setConsultations(res.value.data || []);
+      if (clarRes.status === 'fulfilled' && clarRes.value?.success) setClarifications(clarRes.value.data || []);
     } catch {
       showToast('Failed to load consultation history', 'error');
     } finally {
@@ -105,6 +112,18 @@ export const ConsultationHistoryPage = () => {
         {(dateFilter || statusFilter) && (
           <button onClick={() => { setDateFilter(''); setStatusFilter(''); }} className="text-xs text-red-600 hover:text-red-700 font-bold px-2">Clear</button>
         )}
+        <button
+          type="button"
+          onClick={() => setActiveClarificationModal({ isAll: true, items: clarifications })}
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+            clarifications.length > 0
+              ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+              : 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200'
+          }`}
+        >
+          <AlertTriangle className={`w-3.5 h-3.5 ${clarifications.length > 0 ? 'text-amber-700' : 'text-slate-400'}`} />
+          <span>Pharmacy Clarifications ({clarifications.length})</span>
+        </button>
       </div>
 
       {loading ? (
@@ -132,7 +151,13 @@ export const ConsultationHistoryPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map(c => (
+                {filtered.map(c => {
+                  const rowClarifications = clarifications.filter(
+                    (cl) =>
+                      (cl.consultation_id && Number(cl.consultation_id) === Number(c.consultation_id)) ||
+                      (cl.appointment_id && c.appointment_id && Number(cl.appointment_id) === Number(c.appointment_id))
+                  );
+                  return (
                   <tr key={c.consultation_id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900">{c.patient_name}</div>
@@ -147,20 +172,131 @@ export const ConsultationHistoryPage = () => {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <button
-                        onClick={() => navigate(`/doctor/consultation/${c.consultation_id}`)}
-                        className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold rounded-lg transition-colors"
-                      >
-                        <Pencil className="w-3 h-3" /> Edit
-                      </button>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {rowClarifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveClarificationModal({ consultation: c, items: rowClarifications })}
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold rounded-lg transition-colors cursor-pointer"
+                          >
+                            <AlertTriangle className="w-3 h-3 text-amber-700" />
+                            <span>Pharmacy Clarification ({rowClarifications.length})</span>
+                          </button>
+                        )}
+                        <button
+                          onClick={() => navigate(`/doctor/consultation/${c.consultation_id}`)}
+                          className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(activeClarificationModal)}
+        onClose={() => setActiveClarificationModal(null)}
+        title={
+          activeClarificationModal?.isAll
+            ? `Pharmacy Clarifications (${activeClarificationModal.items.length})`
+            : `Pharmacy Clarification • ${activeClarificationModal?.consultation?.patient_name || ''}`
+        }
+        maxWidth="max-w-lg"
+      >
+        {activeClarificationModal && (
+          <div className="space-y-4 text-xs text-slate-700">
+            {activeClarificationModal.items.length === 0 ? (
+              <div className="py-8 text-center text-slate-400">
+                No pending pharmacy clarifications.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                {activeClarificationModal.items.map((cl) => (
+                  <div
+                    key={cl.id}
+                    onClick={() => {
+                      if (activeClarificationModal.isAll && cl.consultation_id) {
+                        setActiveClarificationModal(null);
+                        navigate(`/doctor/consultation/${cl.consultation_id}`);
+                      }
+                    }}
+                    className={`p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5 ${
+                      activeClarificationModal.isAll && cl.consultation_id ? 'cursor-pointer hover:bg-amber-100/70 transition-colors' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900">
+                        {cl.medicine_name || 'Prescription Medicine'}
+                        {cl.medicine_strength ? ` (${cl.medicine_strength})` : ''}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 uppercase">
+                        {cl.priority || 'normal'}
+                      </span>
+                    </div>
+                    {activeClarificationModal.isAll && (
+                      <div className="text-[11px] font-semibold text-slate-700">
+                        Patient: {cl.patient_name || `Patient #${cl.patient_id}`}
+                        {cl.created_at ? ` • ${new Date(cl.created_at).toLocaleDateString('en-IN')}` : ''}
+                      </div>
+                    )}
+                    <p className="text-slate-700 leading-relaxed">{cl.description}</p>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] text-slate-500">
+                        Raised by: <span className="font-semibold">{cl.raised_by_name || 'Pharmacist'}</span>
+                      </span>
+                      {activeClarificationModal.isAll && cl.consultation_id && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveClarificationModal(null);
+                            navigate(`/doctor/consultation/${cl.consultation_id}`);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit Consultation</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setActiveClarificationModal(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+              >
+                Close
+              </button>
+              {!activeClarificationModal.isAll && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const consultId = activeClarificationModal.consultation.consultation_id;
+                    setActiveClarificationModal(null);
+                    navigate(`/doctor/consultation/${consultId}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Prescription</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

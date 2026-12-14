@@ -58,6 +58,7 @@ export const ReceptionistCrmPage = () => {
   const [calls, setCalls] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [tableSearchTerm, setTableSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(!!location.state?.patient);
   const [submitting, setSubmitting] = useState(false);
@@ -129,6 +130,33 @@ export const ReceptionistCrmPage = () => {
     }
   };
 
+  const handleOpenRowLogCall = (callRow) => {
+    if (callRow.patient_id || callRow.lead_id) {
+      setSelectedPatient({
+        patient_id: callRow.patient_id || null,
+        lead_id: callRow.lead_id || null,
+        full_name: callRow.patient_name || callRow.lead_name || 'Registered Patient',
+        registration_id: callRow.patient_id
+          ? (callRow.patient_registration_id || `Patient #${callRow.patient_id}`)
+          : `Lead #${callRow.lead_id}`,
+        mobile_number: callRow.patient_mobile || callRow.lead_mobile || '',
+      });
+    } else {
+      setSelectedPatient(null);
+    }
+    setSearchResults([]);
+    setSearchPtTerm('');
+    setFormData({
+      interaction_type: callRow.interaction_type || 'outbound',
+      call_purpose: callRow.call_purpose || 'followup',
+      call_status: 'connected',
+      callback_date: '',
+      callback_time: '11:00:00',
+      remarks: '',
+    });
+    setIsModalOpen(true);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!selectedPatient) {
@@ -143,7 +171,8 @@ export const ReceptionistCrmPage = () => {
     setSubmitting(true);
     try {
       const res = await receptionistApi.logCallRecord({
-        patient_id: selectedPatient.patient_id,
+        patient_id: selectedPatient.patient_id || undefined,
+        lead_id: selectedPatient.lead_id || undefined,
         interaction_type: formData.interaction_type,
         call_purpose: formData.call_purpose,
         call_status: formData.call_status,
@@ -219,11 +248,15 @@ export const ReceptionistCrmPage = () => {
 
       if (!matchesTab) return false;
 
-      // 2. Search filtering
+      // 2. Call Status filtering
+      if (statusFilter !== 'all' && c.call_status !== statusFilter) return false;
+
+      // 3. Search filtering
       if (!tableSearchTerm.trim()) return true;
       const term = tableSearchTerm.toLowerCase().trim();
       const patientName = (c.patient_name || c.lead_name || '').toLowerCase();
       const handlerName = (c.handled_by_name || '').toLowerCase();
+      const handlerRole = (c.handled_by_role || c.lead_source_portal || '').toLowerCase();
       const remarks = (c.remarks || '').toLowerCase();
       const callId = String(c.call_id);
       const purpose = (c.call_purpose || '').toLowerCase();
@@ -232,13 +265,14 @@ export const ReceptionistCrmPage = () => {
       return (
         patientName.includes(term) ||
         handlerName.includes(term) ||
+        handlerRole.includes(term) ||
         remarks.includes(term) ||
         callId.includes(term) ||
         purpose.includes(term) ||
         status.includes(term)
       );
     });
-  }, [calls, activeTab, tableSearchTerm]);
+  }, [calls, activeTab, statusFilter, tableSearchTerm]);
 
   const formatScheduleText = (dateStr, timeStr) => {
     if (!dateStr) return '—';
@@ -306,16 +340,35 @@ export const ReceptionistCrmPage = () => {
           ))}
         </div>
 
-        {/* Live Search Filter in Table */}
-        <div className="relative w-full lg:w-64">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-          <input
-            type="text"
-            value={tableSearchTerm}
-            onChange={(e) => setTableSearchTerm(e.target.value)}
-            placeholder="Search records by name, ID, notes..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-red-500 focus:outline-none"
-          />
+        {/* Call Status Filter & Live Search */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+          <div className="relative">
+            <Filter className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter by call status"
+              className="w-full sm:w-44 pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-semibold text-slate-700 focus:ring-2 focus:ring-red-500 focus:outline-none cursor-pointer"
+            >
+              <option value="all">All Statuses</option>
+              {Object.entries(STATUS_BADGES).map(([value, info]) => (
+                <option key={value} value={value}>
+                  {info.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              value={tableSearchTerm}
+              onChange={(e) => setTableSearchTerm(e.target.value)}
+              placeholder="Search records by name, ID, notes..."
+              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-red-500 focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -357,6 +410,7 @@ export const ReceptionistCrmPage = () => {
                   <th className="py-3.5 px-4">Callback Schedule</th>
                   <th className="py-3.5 px-4">Handled By</th>
                   <th className="py-3.5 px-4">Remarks</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -418,13 +472,38 @@ export const ReceptionistCrmPage = () => {
 
                       <td className="py-3.5 px-4 text-slate-700 font-medium">
                         <div className="flex items-center gap-1.5">
-                          <User className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{c.handled_by_name || 'Staff User'}</span>
+                          <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <div>
+                            <span className="font-semibold text-slate-800 block">{c.handled_by_name || 'Staff User'}</span>
+                            {(c.handled_by_role || c.lead_source_portal) && (
+                              <span className="text-[10px] text-slate-400 font-medium block">
+                                {({
+                                  super_admin: 'Super Admin Portal',
+                                  doctor: 'Doctor Portal',
+                                  receptionist: 'Receptionist Portal',
+                                  pro_manager: 'PRO Portal',
+                                  pharmacy: 'Pharmacy Portal',
+                                  executive: 'Executive Desk',
+                                }[c.handled_by_role]) || c.lead_source_portal || c.handled_by_role}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4 text-slate-500 italic max-w-xs truncate">
                         {c.remarks || '—'}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRowLogCall(c)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold rounded-lg shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Log Call</span>
+                        </button>
                       </td>
                     </tr>
                   );
@@ -471,7 +550,8 @@ export const ReceptionistCrmPage = () => {
                     {selectedPatient.full_name || selectedPatient.patient_name}
                   </span>
                   <span className="text-slate-500 font-mono text-[11px] block mt-0.5">
-                    {selectedPatient.registration_id} • {selectedPatient.mobile_number}
+                    {selectedPatient.registration_id}
+                    {selectedPatient.mobile_number ? ` • ${selectedPatient.mobile_number}` : ''}
                   </span>
                 </div>
                 <button

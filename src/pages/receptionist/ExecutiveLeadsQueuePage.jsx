@@ -183,7 +183,7 @@ export const ExecutiveLeadsQueuePage = () => {
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-3.5 px-4">Lead ID & Name</th>
                   <th className="py-3.5 px-4">Contact</th>
-                  <th className="py-3.5 px-4">Created By Executive</th>
+                  <th className="py-3.5 px-4">Created By</th>
                   <th className="py-3.5 px-4">Lead Status</th>
                   <th className="py-3.5 px-4">Date Created</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
@@ -211,10 +211,17 @@ export const ExecutiveLeadsQueuePage = () => {
 
                     <td className="py-3.5 px-4">
                       <span className="font-semibold text-slate-800">
-                        {lead.executive_name || lead.created_by_name || 'Call Center Exec'}
+                        {lead.created_by_name || lead.executive_name || 'Staff User'}
                       </span>
                       <span className="block text-[10px] text-slate-400 font-mono">
-                        {lead.executive_employee_id || 'EXEC'} • Outreach
+                        {({
+                          super_admin: 'Super Admin Portal',
+                          doctor: 'Doctor Portal',
+                          receptionist: 'Receptionist Portal',
+                          pro_manager: 'PRO Portal',
+                          pharmacy: 'Pharmacy Portal',
+                          executive: 'Executive Desk',
+                        }[lead.created_by_role]) || lead.source || (lead.executive_employee_id ? `${lead.executive_employee_id} • Outreach` : 'Staff Portal')}
                       </span>
                     </td>
 

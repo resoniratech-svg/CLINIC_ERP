@@ -176,6 +176,20 @@ export const DispenseSheetModal = ({
     ageGenderParts.push(String(rx.gender).trim().toUpperCase());
   }
 
+  const renewalDateText = (() => {
+    const durations = displayItems
+      .map((it) => Number(it?.duration_days))
+      .filter((d) => Number.isFinite(d) && d > 0);
+    if (durations.length === 0) return '-';
+    const minDays = Math.min(...durations);
+    const baseVal = activeSlip?.dispensed_at || rx?.created_at;
+    const baseDate = baseVal ? new Date(baseVal) : new Date();
+    if (Number.isNaN(baseDate.getTime())) return '-';
+    const renewal = new Date(baseDate.getTime());
+    renewal.setDate(renewal.getDate() + minDays);
+    return formatDateOnly(renewal);
+  })();
+
   const sheetBody = rx ? (
     <div className="bg-white text-black p-6 space-y-4 text-xs font-sans border border-slate-300 rounded-xl print:border-none print:p-0 print:rounded-none">
       <ClinicPrintHeader
@@ -215,6 +229,9 @@ export const DispenseSheetModal = ({
           </div>
           <div>
             <strong>Mobile:</strong> {safeVal(rx.mobile_number)}
+          </div>
+          <div>
+            <strong>Renewal Date:</strong> {renewalDateText}
           </div>
         </div>
 
@@ -260,16 +277,13 @@ export const DispenseSheetModal = ({
             <th className="py-2 px-2 border-r border-slate-300">Medicine</th>
             <th className="py-2 px-2 border-r border-slate-300">Potency</th>
             <th className="py-2 px-2 border-r border-slate-300">Dosage / Freq</th>
-            <th className="py-2 px-2 border-r border-slate-300 text-center">Duration</th>
-            <th className="py-2 px-2 border-r border-slate-300 font-mono">Batch No</th>
-            <th className="py-2 px-2 border-r border-slate-300">Expiry</th>
-            <th className="py-2 px-2 text-right">Dispensed Qty</th>
+            <th className="py-2 px-2 text-center">Duration</th>
           </tr>
         </thead>
         <tbody>
           {displayItems.length === 0 ? (
             <tr>
-              <td colSpan={isCombined ? 9 : 8} className="py-4 px-3 text-center text-slate-500">
+              <td colSpan={isCombined ? 6 : 5} className="py-4 px-3 text-center text-slate-500">
                 No dispensed medicine line items recorded for this view.
               </td>
             </tr>
@@ -287,13 +301,8 @@ export const DispenseSheetModal = ({
                   <td className="py-1.5 px-2 border-r border-slate-200 font-semibold">{safeVal(it.medicine_name)}</td>
                   <td className="py-1.5 px-2 border-r border-slate-200">{safeVal(it.potency)}</td>
                   <td className="py-1.5 px-2 border-r border-slate-200">{dosageFreq || '-'}</td>
-                  <td className="py-1.5 px-2 border-r border-slate-200 text-center">
+                  <td className="py-1.5 px-2 text-center">
                     {it.duration_days ? `${it.duration_days}d` : '-'}
-                  </td>
-                  <td className="py-1.5 px-2 border-r border-slate-200 font-mono">{safeVal(it.batch_number)}</td>
-                  <td className="py-1.5 px-2 border-r border-slate-200">{formatDateOnly(it.expiry_date)}</td>
-                  <td className="py-1.5 px-2 text-right font-mono font-bold">
-                    {it.dispensed_qty !== null && it.dispensed_qty !== undefined ? it.dispensed_qty : '-'}
                   </td>
                 </tr>
               );

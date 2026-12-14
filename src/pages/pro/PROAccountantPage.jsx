@@ -18,17 +18,31 @@ import {
   Check,
   X,
   ShieldCheck,
-  HelpCircle
+  HelpCircle,
+  Printer
 } from 'lucide-react';
 import { proApi, settingsApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
+import { CLINIC_INFO } from '../../config/clinicInfo';
+
+const escapeHtml = (val) => {
+  if (val === null || val === undefined || String(val).trim() === '') return '—';
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\n/g, '<br/>');
+};
 
 const formatCurrency = (val) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val || 0);
 
 export const PROAccountantPage = () => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -44,6 +58,205 @@ export const PROAccountantPage = () => {
   // Lists
   const [depositRequests, setDepositRequests] = useState([]);
   const [expendituresList, setExpendituresList] = useState([]);
+
+  const handlePrintExpense = (exp) => {
+    if (!exp) return;
+    const printWin = window.open('', '_blank', 'width=860,height=720');
+    if (!printWin) {
+      showToast('Please allow popups to print the expense receipt', 'warning');
+      return;
+    }
+
+    const expCode = `#EXP-${String(exp.expense_id).padStart(6, '0')}`;
+    const branchDisplay = user?.branch_name || CLINIC_INFO.defaultBranchName;
+    const origin = window.location.origin;
+    const primaryLogoUrl = `${origin}${CLINIC_INFO.logoSrc}`;
+    const fallbackLogoUrl = `${origin}${CLINIC_INFO.logoFallbackSrc}`;
+    const formattedAmount = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(Number(exp.amount) || 0);
+    const expDateDisplay = exp.expense_date
+      ? new Date(exp.expense_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+      : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Expense Voucher - ${escapeHtml(expCode)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a;
+      margin: 28px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .sheet {
+      max-width: 760px;
+      margin: 0 auto;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 24px 28px;
+      background: #ffffff;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .brand-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .logo-box {
+      width: 48px; height: 48px; border-radius: 10px;
+      border: 1px solid #e2e8f0; background: #fff; padding: 5px;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .logo-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .brand { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+    .branch { font-size: 12.5px; font-weight: 700; color: #1565C0; margin-top: 2px; }
+    .clinic-contact { font-size: 10px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+    .meta { text-align: right; flex-shrink: 0; }
+    .memo-pill {
+      display: inline-block; padding: 2px 10px; border-radius: 9999px;
+      border: 1px solid #cbd5e1; font-size: 9.5px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em; color: #334155;
+    }
+    .exp-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 14px; font-weight: 800; color: #1565C0; margin-top: 6px;
+    }
+    .exp-date { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .table-wrap {
+      border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 18px;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      background: #f8fafc; border-bottom: 1px solid #e2e8f0;
+      padding: 9px 12px; font-size: 10px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; text-align: left;
+    }
+    td { padding: 12px; font-size: 12px; color: #0f172a; vertical-align: top; }
+    .amt {
+      text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800; font-size: 13px; color: #b91c1c;
+    }
+    .remarks-box {
+      border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc;
+      padding: 10px 14px; margin-bottom: 42px;
+    }
+    .remarks-lbl {
+      font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: #64748b; margin-bottom: 4px;
+    }
+    .signatures {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px;
+      padding-top: 24px; border-top: 1px solid #f1f5f9;
+    }
+    .sig-col { text-align: center; }
+    .sig-line {
+      border-top: 1px solid #64748b; margin-bottom: 6px; height: 28px;
+    }
+    .sig-label { font-size: 11px; font-weight: 700; color: #334155; }
+    @media print {
+      body { margin: 12mm; }
+      .sheet { border: none; padding: 0; border-radius: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand-wrap">
+        <div class="logo-box">
+          <img id="expense-print-logo" src="${escapeHtml(primaryLogoUrl)}" alt="${escapeHtml(CLINIC_INFO.brandName)}" onerror="this.onerror=null;this.src='${escapeHtml(fallbackLogoUrl)}';" />
+        </div>
+        <div>
+          <div class="brand">WeCare Homeopathy Clinics</div>
+          <div class="branch">${escapeHtml(branchDisplay)}</div>
+          <div class="clinic-contact">
+            ${escapeHtml(CLINIC_INFO.fullAddress)} • Ph: ${escapeHtml(CLINIC_INFO.phoneDisplay)} • Email: ${escapeHtml(CLINIC_INFO.email)}
+          </div>
+        </div>
+      </div>
+      <div class="meta">
+        <div class="memo-pill">Expense Voucher</div>
+        <div class="exp-id">${escapeHtml(expCode)}</div>
+        <div class="exp-date">${escapeHtml(expDateDisplay)}</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:36px;">#</th>
+            <th>Category</th>
+            <th>Description / Voucher</th>
+            <th style="text-align:right;">Amount (₹)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="color:#64748b;font-family:monospace;">1</td>
+            <td><strong>${escapeHtml(exp.category)}</strong></td>
+            <td>${escapeHtml(exp.description)}</td>
+            <td class="amt">${escapeHtml(formattedAmount)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="remarks-box">
+      <div class="remarks-lbl">Remarks</div>
+      <div>${escapeHtml(exp.remarks)}</div>
+    </div>
+
+    <div class="signatures">
+      <div class="sig-col">
+        <div class="sig-line"></div>
+        <div class="sig-label">Branch Incharge</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line"></div>
+        <div class="sig-label">Manager</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line"></div>
+        <div class="sig-label">Receiver Sign</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      printWin.print();
+    };
+    const logoEl = printWin.document.getElementById('expense-print-logo');
+    if (logoEl && !logoEl.complete) {
+      logoEl.onload = triggerPrint;
+      logoEl.onerror = triggerPrint;
+      setTimeout(triggerPrint, 600);
+    } else {
+      setTimeout(triggerPrint, 200);
+    }
+  };
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Expense Form
@@ -617,6 +830,7 @@ export const PROAccountantPage = () => {
                   <th className="py-3 px-4">Category</th>
                   <th className="py-3 px-4">Description / Voucher</th>
                   <th className="py-3 px-4">Remarks</th>
+                  <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -641,6 +855,17 @@ export const PROAccountantPage = () => {
                     </td>
                     <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate">
                       {exp.remarks || '—'}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handlePrintExpense(exp)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+                        title="Print Expense Voucher"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Print</span>
+                      </button>
                     </td>
                   </tr>
                 ))}

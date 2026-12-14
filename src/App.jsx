@@ -165,6 +165,9 @@ export default function App() {
             {/* Documents */}
             <Route path="documents" element={<DocumentsPage />} />
 
+            {/* Leads */}
+            <Route path="leads" element={<ExecutiveLeadsPage />} />
+
             {/* Reports */}
             <Route path="reports" element={<ReportsPage />} />
 
@@ -215,6 +218,7 @@ export default function App() {
                 <ExecutiveLeadsQueuePage />
               </PermissionGate>
             } />
+            <Route path="my-leads" element={<ExecutiveLeadsPage />} />
 
             {/* Referrals — no separate permission gate (tied to general receptionist access) */}
             <Route path="referrals/employee" element={<EmployeeReferralsPage />} />
@@ -342,6 +346,7 @@ export default function App() {
             } />
 
             {/* Profile */}
+            <Route path="leads" element={<ExecutiveLeadsPage />} />
             <Route path="profile" element={<DoctorProfilePage />} />
           </Route>
 
@@ -398,6 +403,7 @@ export default function App() {
             } />
 
             <Route path="documents" element={<DocumentsPage />} />
+            <Route path="leads" element={<ExecutiveLeadsPage />} />
             <Route path="profile" element={<PROProfilePage />} />
           </Route>
 
@@ -425,6 +431,7 @@ export default function App() {
             <Route path="clarification" element={<Navigate to="/pharmacy/dispensing" replace />} />
             <Route path="prescription-clarification" element={<Navigate to="/pharmacy/dispensing" replace />} />
             <Route path="patients" element={<PharmacyPatientsPage />} />
+            <Route path="leads" element={<ExecutiveLeadsPage />} />
             <Route path="profile" element={<PharmacyProfilePage />} />
           </Route>
 

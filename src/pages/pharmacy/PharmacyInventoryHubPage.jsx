@@ -73,6 +73,9 @@ export const PharmacyInventoryHubPage = () => {
   const [tabAddSaving, setTabAddSaving] = useState(false);
   const rawReturnTo = searchParams.get('returnTo');
   const urlMedicineId = searchParams.get('medicine_id') || '';
+  const urlMedicineName = searchParams.get('medicine_name') || '';
+  const urlStrength = searchParams.get('strength') || '';
+  const urlQty = searchParams.get('quantity') || '';
   const safeReturnTo = rawReturnTo ? sanitizePharmacyReturnTo(rawReturnTo, '/pharmacy/queue') : null;
 
   const [showBatchReceiptSection, setShowBatchReceiptSection] = useState(Boolean(urlMedicineId));
@@ -129,19 +132,38 @@ export const PharmacyInventoryHubPage = () => {
       } else if (activeTab === 'add-stock') {
         // Pre-fetch active medicines list for selector dropdown and load next serial for formulary add form
         const res = await pharmacyApi.getMedicines({ status: 'active' });
-        if (res.success) setMedicines(res.data || []);
-        try {
-          setTabAddLoadingSerial(true);
-          const sRes = await pharmacyApi.getNextMedicineSerial();
-          if (sRes.success && sRes.data?.serial_number) {
-            setTabAddSerial(sRes.data.serial_number);
-          } else {
-            setTabAddSerial('AUTOMATICALLY GENERATED');
-          }
-        } catch (e) {
-          setTabAddSerial('AUTOMATICALLY GENERATED');
-        } finally {
+        const loadedMeds = res.success ? (res.data || []) : [];
+        if (res.success) setMedicines(loadedMeds);
+
+        const matchedMed = urlMedicineId
+          ? loadedMeds.find((m) => String(m.id) === String(urlMedicineId))
+          : null;
+
+        if (matchedMed || urlMedicineName) {
+          setTabAddForm({
+            medicine_name: matchedMed?.medicine_name || urlMedicineName || '',
+            strength: matchedMed?.strength || urlStrength || '',
+            quantity: urlQty || '',
+          });
+        }
+
+        if (matchedMed?.serial_number) {
+          setTabAddSerial(matchedMed.serial_number);
           setTabAddLoadingSerial(false);
+        } else {
+          try {
+            setTabAddLoadingSerial(true);
+            const sRes = await pharmacyApi.getNextMedicineSerial();
+            if (sRes.success && sRes.data?.serial_number) {
+              setTabAddSerial(sRes.data.serial_number);
+            } else {
+              setTabAddSerial('AUTOMATICALLY GENERATED');
+            }
+          } catch (e) {
+            setTabAddSerial('AUTOMATICALLY GENERATED');
+          } finally {
+            setTabAddLoadingSerial(false);
+          }
         }
       } else if (activeTab === 'low-stock') {
         const res = await pharmacyApi.getLowStock();

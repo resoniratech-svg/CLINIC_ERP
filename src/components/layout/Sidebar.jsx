@@ -20,7 +20,8 @@ import {
   Calendar,
   Sparkles,
   Ticket,
-  FileText
+  FileText,
+  UserPlus
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -258,6 +259,12 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
           <NavLink to="/callcenter" onClick={handleClose} className={navLinkClasses}>
             <Headset className="w-4 h-4 text-blue-500" />
             <span>Call Center & Leads</span>
+          </NavLink>
+
+          {/* Create / Manage Leads */}
+          <NavLink to="/leads" onClick={handleClose} className={navLinkClasses}>
+            <UserPlus className="w-4 h-4 text-emerald-600" />
+            <span>Leads</span>
           </NavLink>
 
           {/* Pharmacy Submenu */}

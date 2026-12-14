@@ -13,7 +13,8 @@ import {
   LogOut,
   Building,
   Ticket,
-  FileText
+  FileText,
+  UserPlus
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -204,6 +205,16 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
               }`}
             />
             <span>Documents</span>
+          </NavLink>
+
+          {/* Leads */}
+          <NavLink to="/pro/leads" className={navLinkClasses} onClick={onCloseMobile}>
+            <UserPlus
+              className={`w-4 h-4 transition-colors ${
+                location.pathname.startsWith('/pro/leads') ? 'text-white' : 'text-[#1565C0]'
+              }`}
+            />
+            <span>Leads</span>
           </NavLink>
 
           {/* My Profile */}

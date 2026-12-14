@@ -317,6 +317,12 @@ export const ReceptionistSidebar = ({ isMobileOpen, onCloseMobile }) => {
             </NavLink>
           )}
 
+          {/* Create Lead */}
+          <NavLink to="/receptionist/my-leads" className={navLinkClasses} onClick={onCloseMobile}>
+            <UserPlus className="w-4 h-4 text-blue-600" />
+            <span>Create Lead</span>
+          </NavLink>
+
           {/* My Profile — always visible */}
           <NavLink to="/receptionist/profile" className={navLinkClasses} onClick={onCloseMobile}>
             <User className="w-4 h-4" />

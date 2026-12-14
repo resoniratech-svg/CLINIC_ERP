@@ -242,11 +242,11 @@ export const ProcessPrescriptionPage = () => {
           if (item.dispense_status === 'dispensed') {
             initialQtys[item.id] = item.dispensed_quantity ?? item.quantity;
           } else if (item.dispense_status === 'partially_dispensed') {
-            initialQtys[item.id] = sessionQty !== undefined ? sessionQty : remainingReq;
+            initialQtys[item.id] = sessionQty !== undefined ? sessionQty : 1;
           } else {
             initialQtys[item.id] = sessionQty !== undefined
               ? sessionQty
-              : (item.dispensed_quantity && item.dispensed_quantity > 0 ? item.dispensed_quantity : item.quantity);
+              : (item.dispensed_quantity && item.dispensed_quantity > 0 ? item.dispensed_quantity : 1);
           }
         });
 
@@ -397,8 +397,17 @@ export const ProcessPrescriptionPage = () => {
       }));
     pharmacyApi.saveDispenseDraft(id, { items: itemsPayload }).catch(() => {});
 
-    const returnTo = encodeURIComponent(`/pharmacy/prescriptions/${id}/process`);
-    navigate(`/pharmacy/inventory/add-stock?medicine_id=${item.medicine_id}&returnTo=${returnTo}`);
+    const remainingReq = item.dispense_status === 'partially_dispensed'
+      ? Math.max(0, item.quantity - (item.dispensed_quantity || 0))
+      : item.quantity;
+    const params = new URLSearchParams({
+      medicine_id: String(item.medicine_id),
+      returnTo: `/pharmacy/prescriptions/${id}/process`,
+    });
+    if (item.medicine_name) params.set('medicine_name', item.medicine_name);
+    if (item.potency) params.set('strength', item.potency);
+    if (remainingReq > 0) params.set('quantity', String(remainingReq));
+    navigate(`/pharmacy/inventory/add-stock?${params.toString()}`);
   };
 
   const handleOpenUnavailableModal = (item) => {
@@ -977,7 +986,6 @@ export const ProcessPrescriptionPage = () => {
                 <th className="p-3.5">Dosage / Frequency</th>
                 <th className="p-3.5">Duration</th>
                 <th className="p-3.5">Stock Check</th>
-                <th className="p-3.5">FEFO Batch Selection</th>
                 <th className="p-3.5 text-center">Dispense Qty</th>
                 <th className="p-3.5 text-right">Actions</th>
               </tr>
@@ -1153,73 +1161,6 @@ export const ProcessPrescriptionPage = () => {
                       )}
                     </td>
 
-                    {/* FEFO Batch Selector */}
-                    <td className="p-3.5 min-w-[220px]">
-                      {isItemDispensed ? (
-                        <div className="text-xs text-emerald-800 font-semibold">
-                          <span>Dispensed: {item.dispensed_quantity ?? item.quantity} unit(s)</span>
-                        </div>
-                      ) : availableBatches.length > 0 ? (
-                        <div>
-                          {canOverrideBatch && !isPrescriptionReadOnly && !isItemDeferred ? (
-                            <select
-                              value={selectedBatches[item.id] || ''}
-                              onChange={(e) => {
-                                const newBatchId = e.target.value;
-                                if (String(newBatchId) !== String(availableBatches[0]?.id)) {
-                                  // Require audit reason when overriding earliest FEFO batch
-                                  setBatchModalItem(item);
-                                  setOverrideBatchId(newBatchId);
-                                  setOverrideReason('');
-                                  setBatchModalOpen(true);
-                                  return;
-                                }
-                                const nextBatches = { ...selectedBatches, [item.id]: newBatchId };
-                                setSelectedBatches(nextBatches);
-                                writeSessionDraft(nextBatches, dispenseQtys);
-                              }}
-                              className={`w-full bg-white border text-xs rounded-lg p-1.5 focus:ring-2 focus:outline-hidden font-medium ${
-                                isBatchInsufficient ? 'border-amber-400 text-amber-800 focus:ring-amber-500' : 'border-slate-200 text-slate-800 focus:ring-blue-500'
-                              }`}
-                            >
-                              {availableBatches.map((batch) => {
-                                const expDate = batch.expiry_date
-                                  ? new Date(batch.expiry_date).toLocaleDateString()
-                                  : 'No Exp';
-                                return (
-                                  <option key={batch.id} value={batch.id}>
-                                    {batch.batch_number} (Exp: {expDate} | Stk: {batch.quantity}){batch.quantity < remainingReqQty ? ' - Low Stock' : ''}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                          ) : (
-                            <div className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800">
-                              {selectedBatchObj?.batch_number || availableBatches[0]?.batch_number} (Exp:{' '}
-                              {selectedBatchObj?.expiry_date
-                                ? new Date(selectedBatchObj.expiry_date).toLocaleDateString()
-                                : '-'} | Stk: {selectedBatchObj?.quantity ?? 0})
-                            </div>
-                          )}
-                          {selectedBatchObj && (
-                            <div className="text-2xs mt-0.5">
-                              <span className="text-slate-500">
-                                FEFO Auto • MRP: ₹{selectedBatchObj.mrp || '0.00'} • Expiry:{' '}
-                                {new Date(selectedBatchObj.expiry_date).toLocaleDateString()}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="text-red-500 font-semibold text-2xs flex items-center gap-1">
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {expiredQty > 0 ? 'Only expired batches in branch' : 'No valid FEFO batch in stock'}
-                          </span>
-                        </div>
-                      )}
-                    </td>
-
                     {/* Dispense Qty */}
                     <td className="p-3.5 text-center">
                       <input
@@ -1227,7 +1168,7 @@ export const ProcessPrescriptionPage = () => {
                         min="0"
                         max={remainingReqQty}
                         disabled={isItemLocked || isItemDeferred || isOutOfStock}
-                        value={dispenseQtys[item.id] !== undefined ? dispenseQtys[item.id] : remainingReqQty}
+                        value={dispenseQtys[item.id] !== undefined ? dispenseQtys[item.id] : 1}
                         onChange={(e) => {
                           const nextQtys = { ...dispenseQtys, [item.id]: e.target.value };
                           setDispenseQtys(nextQtys);

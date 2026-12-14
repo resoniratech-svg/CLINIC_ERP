@@ -20,14 +20,28 @@ import { RefundModal } from './RefundModal';
 import { RefundSlipModal } from './RefundSlipModal';
 import { PROInvoiceModal } from './PROInvoiceModal';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
+import { CLINIC_INFO } from '../../config/clinicInfo';
 import { formatCurrency, roundMoney, safeSubtract } from '../../utils/moneyUtils';
 import { sanitizeProReturnTo } from '../../utils/navigationUtils';
+import { getTodayDateString } from '../../utils/dateUtils';
+
+const escapeHtml = (val) => {
+  if (val === null || val === undefined || String(val).trim() === '') return '—';
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\n/g, '<br/>');
+};
 
 export const PROPaymentsPage = () => {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
   const urlBillId = searchParams.get('bill_id');
   const urlAmount = searchParams.get('amount');
@@ -47,6 +61,8 @@ export const PROPaymentsPage = () => {
     : 'today';
 
   const [activeTab, setActiveTab] = useState(initialTab);
+  const todayStr = getTodayDateString();
+  const [selectedDate, setSelectedDate] = useState(todayStr);
   const [payments, setPayments] = useState([]);
   const [dues, setDues] = useState([]);
   const [refunds, setRefunds] = useState([]);
@@ -73,11 +89,11 @@ export const PROPaymentsPage = () => {
     remarks: ''
   });
 
-  const fetchData = async (tab) => {
+  const fetchData = async (tab, dateOverride = null) => {
     setLoading(true);
     try {
       if (tab === 'today') {
-        const res = await proApi.getTodayPayments();
+        const res = await proApi.getTodayPayments({ date: dateOverride || selectedDate });
         if (res.success) setPayments(res.data || []);
       } else if (tab === 'due-collection') {
         const res = await proApi.getDueCollections();
@@ -158,6 +174,231 @@ export const PROPaymentsPage = () => {
     setShowSlipModal(true);
   };
 
+  const handlePrintTodayPayments = () => {
+    if (!Array.isArray(payments) || payments.length === 0) {
+      showToast("No payments recorded today to print", 'info');
+      return;
+    }
+
+    const printWin = window.open('', '_blank', 'width=960,height=760');
+    if (!printWin) {
+      showToast("Please allow popups to print Today's Payments receipt", 'warning');
+      return;
+    }
+
+    const isToday = selectedDate === todayStr;
+    const reportBadge = isToday ? "Today's Payments" : 'Daily Payments';
+    const branchDisplay = user?.branch_name || CLINIC_INFO.defaultBranchName;
+    const origin = window.location.origin;
+    const primaryLogoUrl = `${origin}${CLINIC_INFO.logoSrc}`;
+    const fallbackLogoUrl = `${origin}${CLINIC_INFO.logoFallbackSrc}`;
+    const selectedDateDisplay = selectedDate
+      ? new Date(`${selectedDate}T00:00:00`).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : new Date().toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        });
+
+    const formatMoney = (v) =>
+      new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(Number(v) || 0);
+
+    const methodTotals = {};
+    let grandTotal = 0;
+    payments.forEach((p) => {
+      const amt = Number(p.amount) || 0;
+      grandTotal += amt;
+      const key = String(p.payment_method || 'cash').replace(/_/g, ' ').toUpperCase();
+      methodTotals[key] = (methodTotals[key] || 0) + amt;
+    });
+
+    const rowsHtml = payments
+      .map((p) => {
+        const dt = p.payment_date ? new Date(p.payment_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Today';
+        const method = String(p.payment_method || 'cash').replace(/_/g, ' ').toUpperCase();
+        const refunded = Number(p.refunded_amount || 0);
+        const amt = Number(p.amount || 0);
+        const statusLabel = refunded >= amt || p.status === 'refunded'
+          ? 'Refunded'
+          : refunded > 0
+            ? 'Partial Refund'
+            : 'Success';
+        return `<tr>
+          <td style="font-family:monospace;font-weight:700;">REC-${escapeHtml(p.payment_id)}</td>
+          <td>${escapeHtml(dt)}</td>
+          <td><strong>${escapeHtml(p.patient_name || `Patient #${p.patient_id}`)}</strong></td>
+          <td style="font-family:monospace;">${escapeHtml(p.bill_number || `Bill #${p.bill_id}`)}</td>
+          <td>${escapeHtml(method)}</td>
+          <td style="text-align:right;font-family:monospace;font-weight:700;color:#047857;">${escapeHtml(formatMoney(amt))}</td>
+          <td>${escapeHtml(statusLabel)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const breakdownHtml = Object.entries(methodTotals)
+      .map(
+        ([mode, total]) =>
+          `<div class="mode-pill"><span>${escapeHtml(mode)}:</span> <strong>${escapeHtml(formatMoney(total))}</strong></div>`
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(reportBadge)} Receipt - ${escapeHtml(selectedDateDisplay)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a; margin: 24px; font-size: 12px; line-height: 1.45;
+    }
+    .sheet {
+      max-width: 820px; margin: 0 auto; border: 1px solid #e2e8f0;
+      border-radius: 14px; padding: 24px 28px; background: #fff;
+    }
+    .header {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+      border-bottom: 1px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 16px;
+    }
+    .brand-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .logo-box {
+      width: 48px; height: 48px; border-radius: 10px; border: 1px solid #e2e8f0;
+      background: #fff; padding: 5px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .logo-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .brand { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+    .branch { font-size: 12.5px; font-weight: 700; color: #1565C0; margin-top: 2px; }
+    .clinic-contact { font-size: 10px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+    .meta { text-align: right; flex-shrink: 0; }
+    .memo-pill {
+      display: inline-block; padding: 2px 10px; border-radius: 9999px;
+      border: 1px solid #cbd5e1; font-size: 9.5px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em; color: #334155;
+    }
+    .report-date { font-size: 13px; font-weight: 800; color: #1565C0; margin-top: 6px; }
+    .report-count { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .table-wrap { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 8px 10px;
+      font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: #64748b; text-align: left;
+    }
+    td { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; font-size: 11px; color: #0f172a; }
+    .summary-box {
+      border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc;
+      padding: 12px 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      margin-bottom: 28px;
+    }
+    .modes { display: flex; flex-wrap: wrap; gap: 8px; }
+    .mode-pill {
+      background: #fff; border: 1px solid #cbd5e1; border-radius: 8px;
+      padding: 4px 10px; font-size: 11px; color: #334155;
+    }
+    .grand-total { text-align: right; }
+    .grand-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #64748b; }
+    .grand-val { font-family: monospace; font-size: 17px; font-weight: 800; color: #047857; }
+    .footer {
+      padding-top: 16px; border-top: 1px solid #e2e8f0;
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+      font-size: 10.5px; color: #64748b;
+    }
+    .sig { width: 160px; border-top: 1px solid #64748b; padding-top: 5px; text-align: center; font-weight: 700; color: #334155; }
+    @media print {
+      body { margin: 10mm; }
+      .sheet { border: none; padding: 0; border-radius: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand-wrap">
+        <div class="logo-box">
+          <img id="today-pay-logo" src="${escapeHtml(primaryLogoUrl)}" alt="${escapeHtml(CLINIC_INFO.brandName)}" onerror="this.onerror=null;this.src='${escapeHtml(fallbackLogoUrl)}';" />
+        </div>
+        <div>
+          <div class="brand">WeCare Homeopathy Clinics</div>
+          <div class="branch">${escapeHtml(branchDisplay)}</div>
+          <div class="clinic-contact">
+            ${escapeHtml(CLINIC_INFO.fullAddress)} • Ph: ${escapeHtml(CLINIC_INFO.phoneDisplay)} • Email: ${escapeHtml(CLINIC_INFO.email)}
+          </div>
+        </div>
+      </div>
+      <div class="meta">
+        <div class="memo-pill">${escapeHtml(reportBadge)}</div>
+        <div class="report-date">${escapeHtml(selectedDateDisplay)}</div>
+        <div class="report-count">${payments.length} Receipt${payments.length === 1 ? '' : 's'}</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Receipt #</th>
+            <th>Time</th>
+            <th>Patient</th>
+            <th>Invoice #</th>
+            <th>Method</th>
+            <th style="text-align:right;">Amount Paid</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+
+    <div class="summary-box">
+      <div class="modes">${breakdownHtml}</div>
+      <div class="grand-total">
+        <div class="grand-lbl">Total Collected (${escapeHtml(selectedDateDisplay)})</div>
+        <div class="grand-val">${escapeHtml(formatMoney(grandTotal))}</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div>
+        <div>Generated By: <strong>${escapeHtml(user?.full_name || user?.username || 'PRO Manager')}</strong></div>
+        <div>Printed: ${escapeHtml(new Date().toLocaleString('en-IN'))}</div>
+      </div>
+      <div class="sig">Authorized Signatory</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      printWin.print();
+    };
+    const logoEl = printWin.document.getElementById('today-pay-logo');
+    if (logoEl && !logoEl.complete) {
+      logoEl.onload = triggerPrint;
+      logoEl.onerror = triggerPrint;
+      setTimeout(triggerPrint, 600);
+    } else {
+      setTimeout(triggerPrint, 200);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -173,7 +414,31 @@ export const PROPaymentsPage = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {activeTab === 'today' && (
+            <>
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value || todayStr;
+                  setSelectedDate(nextDate);
+                  fetchData('today', nextDate);
+                }}
+                className="px-3 py-2 text-xs font-bold text-slate-700 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#1565C0]"
+                title="Select date to view payments"
+              />
+              <button
+                type="button"
+                onClick={handlePrintTodayPayments}
+                disabled={loading || payments.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-700 border border-emerald-200 font-bold text-xs rounded-xl transition cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{selectedDate === todayStr ? "Print Today's Receipt" : 'Print Day Receipt'}</span>
+              </button>
+            </>
+          )}
           <button
             onClick={() => fetchData(activeTab)}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
@@ -200,7 +465,232 @@ export const PROPaymentsPage = () => {
           { id: 'refunds', label: 'Refund History', icon: RotateCcw },
         ].map(tab => {
           const Icon = tab.icon;
-          return (
+          const handlePrintTodayPayments = () => {
+    if (!Array.isArray(payments) || payments.length === 0) {
+      showToast("No payments recorded today to print", 'info');
+      return;
+    }
+
+    const printWin = window.open('', '_blank', 'width=960,height=760');
+    if (!printWin) {
+      showToast("Please allow popups to print Today's Payments receipt", 'warning');
+      return;
+    }
+
+    const isToday = selectedDate === todayStr;
+    const reportBadge = isToday ? "Today's Payments" : 'Daily Payments';
+    const branchDisplay = user?.branch_name || CLINIC_INFO.defaultBranchName;
+    const origin = window.location.origin;
+    const primaryLogoUrl = `${origin}${CLINIC_INFO.logoSrc}`;
+    const fallbackLogoUrl = `${origin}${CLINIC_INFO.logoFallbackSrc}`;
+    const selectedDateDisplay = selectedDate
+      ? new Date(`${selectedDate}T00:00:00`).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : new Date().toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        });
+
+    const formatMoney = (v) =>
+      new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(Number(v) || 0);
+
+    const methodTotals = {};
+    let grandTotal = 0;
+    payments.forEach((p) => {
+      const amt = Number(p.amount) || 0;
+      grandTotal += amt;
+      const key = String(p.payment_method || 'cash').replace(/_/g, ' ').toUpperCase();
+      methodTotals[key] = (methodTotals[key] || 0) + amt;
+    });
+
+    const rowsHtml = payments
+      .map((p) => {
+        const dt = p.payment_date ? new Date(p.payment_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Today';
+        const method = String(p.payment_method || 'cash').replace(/_/g, ' ').toUpperCase();
+        const refunded = Number(p.refunded_amount || 0);
+        const amt = Number(p.amount || 0);
+        const statusLabel = refunded >= amt || p.status === 'refunded'
+          ? 'Refunded'
+          : refunded > 0
+            ? 'Partial Refund'
+            : 'Success';
+        return `<tr>
+          <td style="font-family:monospace;font-weight:700;">REC-${escapeHtml(p.payment_id)}</td>
+          <td>${escapeHtml(dt)}</td>
+          <td><strong>${escapeHtml(p.patient_name || `Patient #${p.patient_id}`)}</strong></td>
+          <td style="font-family:monospace;">${escapeHtml(p.bill_number || `Bill #${p.bill_id}`)}</td>
+          <td>${escapeHtml(method)}</td>
+          <td style="text-align:right;font-family:monospace;font-weight:700;color:#047857;">${escapeHtml(formatMoney(amt))}</td>
+          <td>${escapeHtml(statusLabel)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const breakdownHtml = Object.entries(methodTotals)
+      .map(
+        ([mode, total]) =>
+          `<div class="mode-pill"><span>${escapeHtml(mode)}:</span> <strong>${escapeHtml(formatMoney(total))}</strong></div>`
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(reportBadge)} Receipt - ${escapeHtml(selectedDateDisplay)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a; margin: 24px; font-size: 12px; line-height: 1.45;
+    }
+    .sheet {
+      max-width: 820px; margin: 0 auto; border: 1px solid #e2e8f0;
+      border-radius: 14px; padding: 24px 28px; background: #fff;
+    }
+    .header {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+      border-bottom: 1px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 16px;
+    }
+    .brand-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .logo-box {
+      width: 48px; height: 48px; border-radius: 10px; border: 1px solid #e2e8f0;
+      background: #fff; padding: 5px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .logo-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .brand { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+    .branch { font-size: 12.5px; font-weight: 700; color: #1565C0; margin-top: 2px; }
+    .clinic-contact { font-size: 10px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+    .meta { text-align: right; flex-shrink: 0; }
+    .memo-pill {
+      display: inline-block; padding: 2px 10px; border-radius: 9999px;
+      border: 1px solid #cbd5e1; font-size: 9.5px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em; color: #334155;
+    }
+    .report-date { font-size: 13px; font-weight: 800; color: #1565C0; margin-top: 6px; }
+    .report-count { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .table-wrap { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 8px 10px;
+      font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: #64748b; text-align: left;
+    }
+    td { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; font-size: 11px; color: #0f172a; }
+    .summary-box {
+      border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc;
+      padding: 12px 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      margin-bottom: 28px;
+    }
+    .modes { display: flex; flex-wrap: wrap; gap: 8px; }
+    .mode-pill {
+      background: #fff; border: 1px solid #cbd5e1; border-radius: 8px;
+      padding: 4px 10px; font-size: 11px; color: #334155;
+    }
+    .grand-total { text-align: right; }
+    .grand-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #64748b; }
+    .grand-val { font-family: monospace; font-size: 17px; font-weight: 800; color: #047857; }
+    .footer {
+      padding-top: 16px; border-top: 1px solid #e2e8f0;
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+      font-size: 10.5px; color: #64748b;
+    }
+    .sig { width: 160px; border-top: 1px solid #64748b; padding-top: 5px; text-align: center; font-weight: 700; color: #334155; }
+    @media print {
+      body { margin: 10mm; }
+      .sheet { border: none; padding: 0; border-radius: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand-wrap">
+        <div class="logo-box">
+          <img id="today-pay-logo" src="${escapeHtml(primaryLogoUrl)}" alt="${escapeHtml(CLINIC_INFO.brandName)}" onerror="this.onerror=null;this.src='${escapeHtml(fallbackLogoUrl)}';" />
+        </div>
+        <div>
+          <div class="brand">WeCare Homeopathy Clinics</div>
+          <div class="branch">${escapeHtml(branchDisplay)}</div>
+          <div class="clinic-contact">
+            ${escapeHtml(CLINIC_INFO.fullAddress)} • Ph: ${escapeHtml(CLINIC_INFO.phoneDisplay)} • Email: ${escapeHtml(CLINIC_INFO.email)}
+          </div>
+        </div>
+      </div>
+      <div class="meta">
+        <div class="memo-pill">${escapeHtml(reportBadge)}</div>
+        <div class="report-date">${escapeHtml(selectedDateDisplay)}</div>
+        <div class="report-count">${payments.length} Receipt${payments.length === 1 ? '' : 's'}</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Receipt #</th>
+            <th>Time</th>
+            <th>Patient</th>
+            <th>Invoice #</th>
+            <th>Method</th>
+            <th style="text-align:right;">Amount Paid</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+
+    <div class="summary-box">
+      <div class="modes">${breakdownHtml}</div>
+      <div class="grand-total">
+        <div class="grand-lbl">Total Collected (${escapeHtml(selectedDateDisplay)})</div>
+        <div class="grand-val">${escapeHtml(formatMoney(grandTotal))}</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div>
+        <div>Generated By: <strong>${escapeHtml(user?.full_name || user?.username || 'PRO Manager')}</strong></div>
+        <div>Printed: ${escapeHtml(new Date().toLocaleString('en-IN'))}</div>
+      </div>
+      <div class="sig">Authorized Signatory</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      printWin.print();
+    };
+    const logoEl = printWin.document.getElementById('today-pay-logo');
+    if (logoEl && !logoEl.complete) {
+      logoEl.onload = triggerPrint;
+      logoEl.onerror = triggerPrint;
+      setTimeout(triggerPrint, 600);
+    } else {
+      setTimeout(triggerPrint, 200);
+    }
+  };
+
+  return (
             <button
               key={tab.id}
               onClick={() => handleTabChange(tab.id)}
@@ -394,7 +884,232 @@ export const PROPaymentsPage = () => {
                   const isPartiallyRefunded = refunded > 0 && refunded < paid;
                   const remainingRefundable = Math.max(0, safeSubtract(paid, refunded));
 
-                  return (
+                  const handlePrintTodayPayments = () => {
+    if (!Array.isArray(payments) || payments.length === 0) {
+      showToast("No payments recorded today to print", 'info');
+      return;
+    }
+
+    const printWin = window.open('', '_blank', 'width=960,height=760');
+    if (!printWin) {
+      showToast("Please allow popups to print Today's Payments receipt", 'warning');
+      return;
+    }
+
+    const isToday = selectedDate === todayStr;
+    const reportBadge = isToday ? "Today's Payments" : 'Daily Payments';
+    const branchDisplay = user?.branch_name || CLINIC_INFO.defaultBranchName;
+    const origin = window.location.origin;
+    const primaryLogoUrl = `${origin}${CLINIC_INFO.logoSrc}`;
+    const fallbackLogoUrl = `${origin}${CLINIC_INFO.logoFallbackSrc}`;
+    const selectedDateDisplay = selectedDate
+      ? new Date(`${selectedDate}T00:00:00`).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : new Date().toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        });
+
+    const formatMoney = (v) =>
+      new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(Number(v) || 0);
+
+    const methodTotals = {};
+    let grandTotal = 0;
+    payments.forEach((p) => {
+      const amt = Number(p.amount) || 0;
+      grandTotal += amt;
+      const key = String(p.payment_method || 'cash').replace(/_/g, ' ').toUpperCase();
+      methodTotals[key] = (methodTotals[key] || 0) + amt;
+    });
+
+    const rowsHtml = payments
+      .map((p) => {
+        const dt = p.payment_date ? new Date(p.payment_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Today';
+        const method = String(p.payment_method || 'cash').replace(/_/g, ' ').toUpperCase();
+        const refunded = Number(p.refunded_amount || 0);
+        const amt = Number(p.amount || 0);
+        const statusLabel = refunded >= amt || p.status === 'refunded'
+          ? 'Refunded'
+          : refunded > 0
+            ? 'Partial Refund'
+            : 'Success';
+        return `<tr>
+          <td style="font-family:monospace;font-weight:700;">REC-${escapeHtml(p.payment_id)}</td>
+          <td>${escapeHtml(dt)}</td>
+          <td><strong>${escapeHtml(p.patient_name || `Patient #${p.patient_id}`)}</strong></td>
+          <td style="font-family:monospace;">${escapeHtml(p.bill_number || `Bill #${p.bill_id}`)}</td>
+          <td>${escapeHtml(method)}</td>
+          <td style="text-align:right;font-family:monospace;font-weight:700;color:#047857;">${escapeHtml(formatMoney(amt))}</td>
+          <td>${escapeHtml(statusLabel)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const breakdownHtml = Object.entries(methodTotals)
+      .map(
+        ([mode, total]) =>
+          `<div class="mode-pill"><span>${escapeHtml(mode)}:</span> <strong>${escapeHtml(formatMoney(total))}</strong></div>`
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(reportBadge)} Receipt - ${escapeHtml(selectedDateDisplay)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a; margin: 24px; font-size: 12px; line-height: 1.45;
+    }
+    .sheet {
+      max-width: 820px; margin: 0 auto; border: 1px solid #e2e8f0;
+      border-radius: 14px; padding: 24px 28px; background: #fff;
+    }
+    .header {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+      border-bottom: 1px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 16px;
+    }
+    .brand-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .logo-box {
+      width: 48px; height: 48px; border-radius: 10px; border: 1px solid #e2e8f0;
+      background: #fff; padding: 5px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .logo-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .brand { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+    .branch { font-size: 12.5px; font-weight: 700; color: #1565C0; margin-top: 2px; }
+    .clinic-contact { font-size: 10px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+    .meta { text-align: right; flex-shrink: 0; }
+    .memo-pill {
+      display: inline-block; padding: 2px 10px; border-radius: 9999px;
+      border: 1px solid #cbd5e1; font-size: 9.5px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em; color: #334155;
+    }
+    .report-date { font-size: 13px; font-weight: 800; color: #1565C0; margin-top: 6px; }
+    .report-count { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .table-wrap { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 8px 10px;
+      font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: #64748b; text-align: left;
+    }
+    td { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; font-size: 11px; color: #0f172a; }
+    .summary-box {
+      border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc;
+      padding: 12px 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      margin-bottom: 28px;
+    }
+    .modes { display: flex; flex-wrap: wrap; gap: 8px; }
+    .mode-pill {
+      background: #fff; border: 1px solid #cbd5e1; border-radius: 8px;
+      padding: 4px 10px; font-size: 11px; color: #334155;
+    }
+    .grand-total { text-align: right; }
+    .grand-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #64748b; }
+    .grand-val { font-family: monospace; font-size: 17px; font-weight: 800; color: #047857; }
+    .footer {
+      padding-top: 16px; border-top: 1px solid #e2e8f0;
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+      font-size: 10.5px; color: #64748b;
+    }
+    .sig { width: 160px; border-top: 1px solid #64748b; padding-top: 5px; text-align: center; font-weight: 700; color: #334155; }
+    @media print {
+      body { margin: 10mm; }
+      .sheet { border: none; padding: 0; border-radius: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand-wrap">
+        <div class="logo-box">
+          <img id="today-pay-logo" src="${escapeHtml(primaryLogoUrl)}" alt="${escapeHtml(CLINIC_INFO.brandName)}" onerror="this.onerror=null;this.src='${escapeHtml(fallbackLogoUrl)}';" />
+        </div>
+        <div>
+          <div class="brand">WeCare Homeopathy Clinics</div>
+          <div class="branch">${escapeHtml(branchDisplay)}</div>
+          <div class="clinic-contact">
+            ${escapeHtml(CLINIC_INFO.fullAddress)} • Ph: ${escapeHtml(CLINIC_INFO.phoneDisplay)} • Email: ${escapeHtml(CLINIC_INFO.email)}
+          </div>
+        </div>
+      </div>
+      <div class="meta">
+        <div class="memo-pill">${escapeHtml(reportBadge)}</div>
+        <div class="report-date">${escapeHtml(selectedDateDisplay)}</div>
+        <div class="report-count">${payments.length} Receipt${payments.length === 1 ? '' : 's'}</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Receipt #</th>
+            <th>Time</th>
+            <th>Patient</th>
+            <th>Invoice #</th>
+            <th>Method</th>
+            <th style="text-align:right;">Amount Paid</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+
+    <div class="summary-box">
+      <div class="modes">${breakdownHtml}</div>
+      <div class="grand-total">
+        <div class="grand-lbl">Total Collected (${escapeHtml(selectedDateDisplay)})</div>
+        <div class="grand-val">${escapeHtml(formatMoney(grandTotal))}</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div>
+        <div>Generated By: <strong>${escapeHtml(user?.full_name || user?.username || 'PRO Manager')}</strong></div>
+        <div>Printed: ${escapeHtml(new Date().toLocaleString('en-IN'))}</div>
+      </div>
+      <div class="sig">Authorized Signatory</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      printWin.print();
+    };
+    const logoEl = printWin.document.getElementById('today-pay-logo');
+    if (logoEl && !logoEl.complete) {
+      logoEl.onload = triggerPrint;
+      logoEl.onerror = triggerPrint;
+      setTimeout(triggerPrint, 600);
+    } else {
+      setTimeout(triggerPrint, 200);
+    }
+  };
+
+  return (
                     <tr key={p.payment_id} className="hover:bg-slate-50/70 transition">
                       <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
                         REC-{p.payment_id}

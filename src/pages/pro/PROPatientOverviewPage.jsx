@@ -37,6 +37,7 @@ import { PROInvoiceModal } from './PROInvoiceModal';
 import { PROPaymentModal } from '../../components/common/PROPaymentModal';
 import { RefundSlipModal } from './RefundSlipModal';
 import { formatCurrency, roundMoney, safeSubtract } from '../../utils/moneyUtils';
+import { formatDisplayDate as formatDate } from '../../utils/dateUtils';
 
 const ALLOWED_OVERVIEW_TABS = ['clinical', 'billing_review', 'financials', 'history', 'crm', 'checklist'];
 

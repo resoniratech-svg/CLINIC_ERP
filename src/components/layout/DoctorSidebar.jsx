@@ -11,7 +11,8 @@ import {
   User,
   LogOut,
   Building,
-  Ticket
+  Ticket,
+  UserPlus
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -122,6 +123,12 @@ export const DoctorSidebar = ({ isMobileOpen, onCloseMobile }) => {
               <span>Coupon Management</span>
             </NavLink>
           )}
+
+          {/* Leads */}
+          <NavLink to="/doctor/leads" className={navLinkClasses} onClick={onCloseMobile}>
+            <UserPlus className="w-4 h-4" />
+            <span>Leads</span>
+          </NavLink>
 
           {/* 10. My Profile */}
           <NavLink to="/doctor/profile" className={navLinkClasses} onClick={onCloseMobile}>
