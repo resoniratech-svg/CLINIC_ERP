@@ -805,7 +805,17 @@ async function createPrescription(req, res) {
       }
     }
     if (removedItems.length > 0) {
-      await client.query(`DELETE FROM prescription_items WHERE id = ANY($1::int[])`, [removedItems.map(r => r.id)]);
+      const removedIds = removedItems.map(r => r.id);
+      await client.query(`
+        UPDATE prescription_clarifications
+        SET status = 'resolved',
+            doctor_response = COALESCE(doctor_response, 'Medicine removed or replaced by doctor'),
+            responded_by = $2,
+            responded_at = now()
+        WHERE prescription_item_id = ANY($1::int[])
+          AND status = 'open'
+      `, [removedIds, req.user.user_id]);
+      await client.query(`DELETE FROM prescription_items WHERE id = ANY($1::int[])`, [removedIds]);
     }
 
     const savedItems = [];
@@ -1502,6 +1512,15 @@ async function completeConsultation(req, res) {
         rxId = newRx.rows[0].id;
       } else {
         rxId = rxRes.rows[0].id;
+        await db.query(`
+          UPDATE prescription_clarifications
+          SET status = 'resolved',
+              doctor_response = COALESCE(doctor_response, 'Prescription updated by doctor'),
+              responded_by = $2,
+              responded_at = now()
+          WHERE prescription_id = $1
+            AND status = 'open'
+        `, [rxId, req.user.user_id]);
         await db.query(`DELETE FROM prescription_items WHERE prescription_id = $1`, [rxId]);
       }
 
@@ -2100,11 +2119,22 @@ async function getDoctorClarifications(req, res) {
         du.full_name as responded_by_name,
         doc_u.full_name as doctor_name,
         pr.appointment_id,
+        COALESCE(
+          pr.consultation_id,
+          (SELECT c.consultation_id FROM consultations c WHERE c.appointment_id = pr.appointment_id ORDER BY c.consultation_id DESC LIMIT 1)
+        ) as consultation_id,
         pi.dosage as item_dosage,
         pi.quantity as item_quantity,
         pi.dispense_status as item_dispense_status,
         mm.medicine_name,
-        mm.strength as medicine_strength
+        mm.strength as medicine_strength,
+        COALESCE((
+          SELECT SUM(ms.quantity)
+          FROM medicine_stock ms
+          WHERE ms.medicine_id = pi.medicine_id
+            AND ms.branch_id = pc.branch_id
+            AND ms.expiry_date >= CURRENT_DATE
+        ), 0) as current_available_qty
       FROM prescription_clarifications pc
       JOIN patients p ON pc.patient_id = p.patient_id
       JOIN users u ON pc.raised_by = u.user_id
@@ -2115,6 +2145,29 @@ async function getDoctorClarifications(req, res) {
       LEFT JOIN prescription_items pi ON pc.prescription_item_id = pi.id
       LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
       WHERE pc.branch_id = $1
+        AND (
+          pc.prescription_item_id IS NULL
+          OR (
+            pi.id IS NOT NULL
+            AND COALESCE(pi.dispense_status::text, 'pending') != 'dispensed'
+            AND NOT (
+              pc.issue_type = 'medicine_unavailable'
+              AND COALESCE((
+                SELECT SUM(ms.quantity)
+                FROM medicine_stock ms
+                WHERE ms.medicine_id = pi.medicine_id
+                  AND ms.branch_id = pc.branch_id
+                  AND ms.expiry_date >= CURRENT_DATE
+              ), 0) >= (
+                CASE
+                  WHEN pi.dispense_status::text = 'partially_dispensed'
+                  THEN GREATEST(1, COALESCE(pi.quantity, 1) - COALESCE(pi.dispensed_quantity, 0))
+                  ELSE COALESCE(pi.quantity, 1)
+                END
+              )
+            )
+          )
+        )
     `;
     const params = [branchId];
 

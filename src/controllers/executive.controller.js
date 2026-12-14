@@ -229,6 +229,15 @@ async function createLead(req, res) {
     const execInfo = await resolveExecutiveId(req.user.user_id, branchId);
     const execId = execInfo ? execInfo.executive_id : null;
     const sourceTag = (lead_source || 'inbound').toLowerCase() === 'outbound' ? 'outbound' : 'inbound';
+    const rolePortalLabels = {
+      super_admin: 'Super Admin Portal',
+      doctor: 'Doctor Portal',
+      receptionist: 'Receptionist Portal',
+      pro_manager: 'PRO Portal',
+      pharmacy: 'Pharmacy Portal',
+      executive: sourceTag === 'outbound' ? 'Outbound Excel' : 'Inbound Call'
+    };
+    const finalSource = source || rolePortalLabels[req.user.role] || (sourceTag === 'outbound' ? 'Outbound Excel' : 'Inbound Call');
     const finalRequirement = requirement ? requirement.trim() : (problem ? problem.trim() : (ailment_reason ? ailment_reason.trim() : null));
     const finalRemarks = remarks ? remarks.trim() : null;
 
@@ -273,7 +282,7 @@ async function createLead(req, res) {
       RETURNING *
     `, [
       patientId, lead_name, cleanLeadMobile, age || null, gender || null, resolvedVillage || null, resolvedMandal || null,
-      source || (sourceTag === 'outbound' ? 'Outbound Excel' : 'Inbound Call'), campaign || null,
+      finalSource, campaign || null,
       req.user.user_id, execId, sourceTag, leadStatus, branchId, finalRequirement, finalRemarks
     ]);
 
@@ -825,17 +834,28 @@ async function getLeads(req, res) {
 
     const execInfo = await resolveExecutiveId(userId, branchId);
     const execId = execInfo ? execInfo.executive_id : null;
+    const isSuperAdmin = req.user.role === 'super_admin';
 
     let query = `
-      SELECT l.*, u.full_name as executive_name, u.employee_id as executive_employee_id,
+      SELECT l.*,
+             COALESCE(u.full_name, cu.full_name) as executive_name,
+             COALESCE(u.employee_id, cu.employee_id) as executive_employee_id,
+             cu.full_name as created_by_name,
+             cu.role as created_by_role,
              p.full_name as patient_name
       FROM leads l
       LEFT JOIN executives e ON l.executive_id = e.executive_id
       LEFT JOIN users u ON e.user_id = u.user_id
+      LEFT JOIN users cu ON l.lead_created_by_user_id = cu.user_id
       LEFT JOIN patients p ON l.patient_id = p.patient_id
-      WHERE l.branch_id = $1 AND (l.executive_id = $2 OR l.lead_created_by_user_id = $3)
+      WHERE l.branch_id = $1
     `;
-    const params = [branchId, execId, userId];
+    const params = [branchId];
+
+    if (!isSuperAdmin) {
+      params.push(execId, userId);
+      query += ` AND (l.executive_id = $2 OR l.lead_created_by_user_id = $3)`;
+    }
 
     if (status) {
       params.push(status);
@@ -862,10 +882,15 @@ async function getLeadDetails(req, res) {
     const branchId = req.user.branch_id || 1;
 
     const leadRes = await db.query(`
-      SELECT l.*, u.full_name as executive_name, u.employee_id as executive_employee_id
+      SELECT l.*,
+             COALESCE(u.full_name, cu.full_name) as executive_name,
+             COALESCE(u.employee_id, cu.employee_id) as executive_employee_id,
+             cu.full_name as created_by_name,
+             cu.role as created_by_role
       FROM leads l
       LEFT JOIN executives e ON l.executive_id = e.executive_id
       LEFT JOIN users u ON e.user_id = u.user_id
+      LEFT JOIN users cu ON l.lead_created_by_user_id = cu.user_id
       WHERE l.lead_id = $1 AND l.branch_id = $2
     `, [leadId, branchId]);
 

@@ -919,7 +919,8 @@ async function completeDispensing(req, res) {
             ) VALUES ($1, 'out', $2, $3, $4, $5, $6)
           `, [itemRow.medicine_id, -dQty, autoBatch.batch_number, `Rx #${rxId}`, req.user.user_id, branchId]);
 
-          const finalStatus = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
+          // Mark item dispensed once pharmacist dispenses any valid quantity
+          const finalStatus = 'dispensed';
           await client.query(`
             UPDATE prescription_items
             SET dispensed = true, dispensed_quantity = $1, dispense_status = $2::item_dispense_status, selected_batch_id = $3,
@@ -963,7 +964,8 @@ async function completeDispensing(req, res) {
 
         let remainingToDeduct = dQty;
         const primaryBatchId = multiBatchesRes.rows[0].id;
-        const finalStatusMulti = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
+        // Mark item dispensed once pharmacist dispenses any valid quantity
+        const finalStatusMulti = 'dispensed';
 
         for (const mBatch of multiBatchesRes.rows) {
           if (remainingToDeduct <= 0) break;
@@ -1057,8 +1059,8 @@ async function completeDispensing(req, res) {
         ) VALUES ($1, 'out', $2, $3, $4, $5, $6)
       `, [itemRow.medicine_id, -dQty, stockRow.batch_number, `Rx #${rxId}`, req.user.user_id, branchId]);
 
-      // Mark item dispensed (or partially_dispensed if less than prescribed)
-      const finalStatus = newDispensedQty >= itemRow.quantity ? 'dispensed' : 'partially_dispensed';
+      // Mark item dispensed once pharmacist dispenses any valid quantity
+      const finalStatus = 'dispensed';
       await client.query(`
         UPDATE prescription_items
         SET dispensed = true, dispensed_quantity = $1, dispense_status = $2::item_dispense_status, selected_batch_id = $3,

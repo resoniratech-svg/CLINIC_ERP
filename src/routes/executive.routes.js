@@ -15,8 +15,8 @@ router.get('/patients/search', authorizeRoles('executive', 'super_admin'), execu
 router.post('/inbound/search', authorizeRoles('executive', 'super_admin'), executiveController.searchPatientInbound);
 
 // 6 & 12. Create & Update Lead
-router.post('/leads', authorizeRoles('executive', 'super_admin'), executiveController.createLead);
-router.put('/leads/:id', authorizeRoles('executive', 'super_admin'), executiveController.updateLead);
+router.post('/leads', authorizeRoles('executive', 'super_admin', 'doctor', 'receptionist', 'pro_manager', 'pharmacy'), executiveController.createLead);
+router.put('/leads/:id', authorizeRoles('executive', 'super_admin', 'doctor', 'receptionist', 'pro_manager', 'pharmacy'), executiveController.updateLead);
 
 // 8 & 9. Outbound Excel Import, Batches History & Update
 router.post('/outbound/import', authorizeRoles('executive', 'super_admin', 'pro_manager'), executiveController.importOutboundLeads);
@@ -38,8 +38,8 @@ router.put('/calls/:id', authorizeRoles('executive', 'super_admin'), executiveCo
 router.get('/callbacks', authorizeRoles('executive', 'super_admin'), executiveController.getCallbacks);
 
 // 14 & 16. Leads List & Details
-router.get('/leads', authorizeRoles('executive', 'super_admin'), executiveController.getLeads);
-router.get('/leads/:id', authorizeRoles('executive', 'super_admin'), executiveController.getLeadDetails);
+router.get('/leads', authorizeRoles('executive', 'super_admin', 'doctor', 'receptionist', 'pro_manager', 'pharmacy'), executiveController.getLeads);
+router.get('/leads/:id', authorizeRoles('executive', 'super_admin', 'doctor', 'receptionist', 'pro_manager', 'pharmacy'), executiveController.getLeadDetails);
 
 // 17. Call History
 router.get('/calls/history', authorizeRoles('executive', 'super_admin'), executiveController.getCallHistory);

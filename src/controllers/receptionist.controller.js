@@ -1272,7 +1272,7 @@ async function getEnquiries(req, res) {
     const { search, status, lead_source, limit, offset } = req.query;
 
     let query = `
-      SELECT l.*, u.full_name as created_by_name, p.registration_id as converted_registration_id, p.full_name as converted_patient_name
+      SELECT l.*, u.full_name as created_by_name, u.role as created_by_role, p.registration_id as converted_registration_id, p.full_name as converted_patient_name
       FROM leads l
       LEFT JOIN users u ON l.lead_created_by_user_id = u.user_id
       LEFT JOIN patients p ON l.patient_id = p.patient_id
@@ -1801,8 +1801,10 @@ async function getExecutiveLeads(req, res) {
 
     let query = `
       SELECT l.*,
-             COALESCE(u.full_name, u2.full_name, 'Call Center Executive') as executive_name,
-             COALESCE(u.employee_id, u2.employee_id, 'EXEC-001') as executive_employee_id,
+             COALESCE(u2.full_name, u.full_name, 'Call Center Executive') as executive_name,
+             COALESCE(u2.employee_id, u.employee_id, 'STAFF') as executive_employee_id,
+             u2.full_name as created_by_name,
+             u2.role as created_by_role,
              p.registration_id as converted_registration_id,
              p.full_name as converted_patient_name
       FROM leads l
@@ -3183,7 +3185,9 @@ async function getCallRecords(req, res) {
   try {
     const branchId = req.user.branch_id || 1;
     const result = await db.query(`
-      SELECT cr.*, p.full_name as patient_name, l.lead_name, u.full_name as handled_by_name
+      SELECT cr.*, p.full_name as patient_name, p.registration_id as patient_registration_id,
+             p.mobile_number as patient_mobile, l.lead_name, l.mobile_number as lead_mobile,
+             l.source as lead_source_portal, u.full_name as handled_by_name, u.role as handled_by_role
       FROM call_records cr
       LEFT JOIN patients p ON cr.patient_id = p.patient_id
       LEFT JOIN leads l ON cr.lead_id = l.lead_id

@@ -1139,7 +1139,11 @@ async function createPackage(req, res) {
       payment_status,
       remarks,
       prescription_items,
-      medicines
+      medicines,
+      generate_bill,
+      collect_payment,
+      amount_paid,
+      payment_method
     } = req.body;
 
     if (!patient_id || !package_name || !package_type || !from_date || package_amount === undefined) {
@@ -1261,6 +1265,30 @@ async function createPackage(req, res) {
 
     await client.query('BEGIN');
 
+    // Resolve latest appointment & doctor for the patient (used by both billing and prescription)
+    let resolvedDoctorId = doctor_id || null;
+    let resolvedAppointmentId = null;
+
+    const apptCheck = await client.query(`
+      SELECT appointment_id, doctor_id FROM appointments
+      WHERE patient_id = $1
+      ORDER BY appointment_id DESC LIMIT 1
+    `, [pid]);
+
+    if (apptCheck.rows.length > 0) {
+      resolvedAppointmentId = apptCheck.rows[0].appointment_id;
+      if (!resolvedDoctorId) {
+        resolvedDoctorId = apptCheck.rows[0].doctor_id;
+      }
+    }
+
+    if (!resolvedDoctorId) {
+      const docFall = await client.query(`SELECT doctor_id FROM doctors LIMIT 1`);
+      if (docFall.rows.length > 0) {
+        resolvedDoctorId = docFall.rows[0].doctor_id;
+      }
+    }
+
     // 1. Insert package
     const pkgResult = await client.query(`
       INSERT INTO packages (
@@ -1270,7 +1298,7 @@ async function createPackage(req, res) {
       RETURNING *
     `, [
       pid,
-      doctor_id || null,
+      resolvedDoctorId,
       package_name.trim(),
       package_type,
       from_date,
@@ -1292,31 +1320,6 @@ async function createPackage(req, res) {
     let createdItems = [];
 
     if (validatedItems.length > 0) {
-      // Find latest appointment or consulting doctor for patient if not explicitly supplied
-      let resolvedDoctorId = doctor_id || null;
-      let resolvedAppointmentId = null;
-
-      const apptCheck = await client.query(`
-        SELECT appointment_id, doctor_id FROM appointments
-        WHERE patient_id = $1
-        ORDER BY appointment_id DESC LIMIT 1
-      `, [pid]);
-
-      if (apptCheck.rows.length > 0) {
-        resolvedAppointmentId = apptCheck.rows[0].appointment_id;
-        if (!resolvedDoctorId) {
-          resolvedDoctorId = apptCheck.rows[0].doctor_id;
-        }
-      }
-
-      // If doctor is still not found, check doctor list for branch
-      if (!resolvedDoctorId) {
-        const docFall = await client.query(`SELECT doctor_id FROM doctors LIMIT 1`);
-        if (docFall.rows.length > 0) {
-          resolvedDoctorId = docFall.rows[0].doctor_id;
-        }
-      }
-
       const prescResult = await client.query(`
         INSERT INTO prescriptions (
           patient_id, doctor_id, appointment_id, package_id, created_by, branch_id, pharmacy_status
@@ -1359,6 +1362,83 @@ async function createPackage(req, res) {
       }
     }
 
+    // 3. Inline billing & payment when requested in Enroll Patient in Package
+    let createdBill = null;
+    let createdPayment = null;
+    const shouldGenerateBill = generate_bill === true || generate_bill === 'true' || collect_payment === true || collect_payment === 'true';
+
+    if (shouldGenerateBill) {
+      const billNo = 'BILL-PRO-' + Date.now();
+      const billRes = await client.query(`
+        INSERT INTO bills (
+          bill_number, patient_id, doctor_id, bill_type, amount, discount_amount, final_amount,
+          created_by, branch_id, package_id, status, appointment_id
+        ) VALUES ($1, $2, $3, 'package', $4, $5, $6, $7, $8, $9, 'created'::bill_status, $10)
+        RETURNING *
+      `, [billNo, pid, resolvedDoctorId, pkgAmt, discAmt, finalAmt, createdBy, branchId, pkg.package_id, resolvedAppointmentId]);
+
+      createdBill = billRes.rows[0];
+
+      await client.query(
+        `INSERT INTO bill_items (bill_id, charge_type, description, amount) VALUES ($1, 'package', $2, $3)`,
+        [createdBill.bill_id, pkg.package_name, pkgAmt]
+      );
+
+      let paidAmt = 0;
+      if (collect_payment !== false && collect_payment !== 'false') {
+        const requestedPaid = amount_paid !== undefined && amount_paid !== null && amount_paid !== ''
+          ? roundMoney(Math.max(0, parseFloat(amount_paid) || 0))
+          : finalAmt;
+        paidAmt = Math.min(finalAmt, requestedPaid);
+      }
+
+      if (paidAmt > 0) {
+        const payMethod = String(payment_method || 'cash').trim().toLowerCase();
+        const payRes = await client.query(`
+          INSERT INTO payments (
+            patient_id, bill_id, amount, payment_method, payment_date, received_by, branch_id
+          ) VALUES ($1, $2, $3, $4, now(), $5, $6)
+          RETURNING *
+        `, [pid, createdBill.bill_id, paidAmt, payMethod, createdBy, branchId]);
+        createdPayment = payRes.rows[0];
+
+        if (payMethod === 'cash') {
+          await client.query(`
+            INSERT INTO cash_ledger (branch_id, ledger_date, opening_balance, cash_revenue, cash_expenditure, deposited_amount, closing_balance)
+            VALUES ($1, CURRENT_DATE, 0, $2, 0, 0, $2)
+            ON CONFLICT (branch_id, ledger_date)
+            DO UPDATE SET
+              cash_revenue = cash_ledger.cash_revenue + $2,
+              closing_balance = cash_ledger.opening_balance + (cash_ledger.cash_revenue + $2) - cash_ledger.cash_expenditure - cash_ledger.deposited_amount
+          `, [branchId, paidAmt]);
+        }
+      }
+
+      const dueAmt = roundMoney(Math.max(0, finalAmt - paidAmt));
+      if (dueAmt > 0) {
+        await client.query(`
+          INSERT INTO due_patients (patient_id, bill_id, due_amount, status, branch_id)
+          VALUES ($1, $2, $3, $4, $5)
+        `, [pid, createdBill.bill_id, dueAmt, paidAmt > 0 ? 'partially_paid' : 'due', branchId]);
+      }
+
+      const nextPkgPayStatus = paidAmt >= finalAmt && finalAmt > 0
+        ? 'paid'
+        : paidAmt > 0
+          ? 'partial'
+          : finalAmt === 0
+            ? 'paid'
+            : 'invoiced';
+
+      await client.query(
+        `UPDATE packages SET payment_status = $1, updated_at = now() WHERE package_id = $2`,
+        [nextPkgPayStatus, pkg.package_id]
+      );
+      pkg.payment_status = nextPkgPayStatus;
+      pkg.invoice_id = createdBill.bill_id;
+      pkg.invoice_number = createdBill.bill_number;
+    }
+
     await client.query('COMMIT');
 
     pkg.from_date = formatDateString(pkg.from_date);
@@ -1367,9 +1447,11 @@ async function createPackage(req, res) {
       ...createdPrescription,
       items: createdItems
     } : null;
+    pkg.bill = createdBill;
+    pkg.payment = createdPayment;
 
     res.locals.auditEntry = { module: 'PRO Packages', action: 'Create Package', recordId: pkg.package_id, newValue: pkg };
-    return res.status(201).json(formatResponse(true, pkg, 'Package created successfully'));
+    return res.status(201).json(formatResponse(true, pkg, createdBill ? 'Package enrolled and invoice generated successfully' : 'Package created successfully'));
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('createPackage error:', err);
@@ -2705,6 +2787,9 @@ async function getRefundById(req, res) {
 
 async function getTodayPayments(req, res) {
   try {
+    const rawDate = req.query.date ? String(req.query.date).trim() : '';
+    const filterDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+
     const result = await db.query(`
       SELECT
         p.*,
@@ -2717,10 +2802,10 @@ async function getTodayPayments(req, res) {
       FROM payments p
       JOIN patients pt ON p.patient_id = pt.patient_id
       LEFT JOIN bills b ON p.bill_id = b.bill_id
-      WHERE DATE(p.payment_date) = CURRENT_DATE
+      WHERE DATE(p.payment_date AT TIME ZONE 'Asia/Kolkata') = COALESCE($1::date, (now() AT TIME ZONE 'Asia/Kolkata')::date)
       ORDER BY p.payment_id DESC
-    `);
-    return res.json(formatResponse(true, result.rows, "Today's payments retrieved successfully"));
+    `, [filterDate]);
+    return res.json(formatResponse(true, result.rows, "Payments retrieved successfully"));
   } catch (err) {
     console.error('getTodayPayments error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
@@ -2991,16 +3076,45 @@ async function getRenewalsQueue(req, res) {
   try {
     const branchId = (req.user.role === 'super_admin' && req.query.branch_id) ? parseInt(req.query.branch_id) : (req.user.branch_id || 1);
 
-    // Dynamic scan of expired active packages to include in queue
+    // Dynamic scan of expiring packages AND packages within 5 days of least medicine duration renewal date
     const expPkgs = await db.query(`
+      WITH pkg_med_min AS (
+        SELECT pr.package_id,
+               MIN(pi.duration_days) AS min_med_duration_days
+        FROM prescriptions pr
+        JOIN prescription_items pi ON pr.id = pi.prescription_id
+        WHERE pr.package_id IS NOT NULL
+          AND pi.duration_days IS NOT NULL
+          AND pi.duration_days > 0
+        GROUP BY pr.package_id
+      )
       SELECT pkg.package_id, pkg.patient_id, pkg.package_name, pkg.package_type,
              to_char(pkg.from_date, 'YYYY-MM-DD') as from_date,
              to_char(pkg.to_date, 'YYYY-MM-DD') as to_date,
              pkg.duration_days, pkg.package_amount, pkg.discount_amount, pkg.final_amount,
-             pkg.payment_status, pkg.status, pt.full_name as patient_name
+             pkg.payment_status, pkg.status, pt.full_name as patient_name,
+             pmm.min_med_duration_days,
+             CASE
+               WHEN pmm.min_med_duration_days IS NOT NULL
+               THEN to_char((pkg.from_date + (pmm.min_med_duration_days || ' days')::interval)::date, 'YYYY-MM-DD')
+               ELSE NULL
+             END AS med_renewal_date,
+             (pkg.to_date <= CURRENT_DATE + INTERVAL '7 days') AS is_pkg_expiring,
+             (
+               pmm.min_med_duration_days IS NOT NULL
+               AND (pkg.from_date + (pmm.min_med_duration_days || ' days')::interval)::date <= CURRENT_DATE + INTERVAL '5 days'
+             ) AS is_med_renewal_due
       FROM packages pkg
       JOIN patients pt ON pkg.patient_id = pt.patient_id
-      WHERE pkg.branch_id = $1 AND pkg.to_date <= CURRENT_DATE + INTERVAL '7 days'
+      LEFT JOIN pkg_med_min pmm ON pmm.package_id = pkg.package_id
+      WHERE pkg.branch_id = $1
+        AND (
+          pkg.to_date <= CURRENT_DATE + INTERVAL '7 days'
+          OR (
+            pmm.min_med_duration_days IS NOT NULL
+            AND (pkg.from_date + (pmm.min_med_duration_days || ' days')::interval)::date <= CURRENT_DATE + INTERVAL '5 days'
+          )
+        )
       ORDER BY pkg.package_id DESC
     `, [branchId]);
 
@@ -3098,6 +3212,8 @@ async function getDuePatients(req, res) {
       JOIN patients p ON d.patient_id = p.patient_id
       JOIN bills b ON d.bill_id = b.bill_id
       WHERE d.branch_id = $1
+        AND d.due_amount > 0
+        AND COALESCE(d.status, '') != 'paid'
       ORDER BY d.id DESC
     `, [branchId]);
 
@@ -3112,21 +3228,77 @@ async function getACQPatients(req, res) {
   try {
     const branchId = (req.user.role === 'super_admin' && req.query.branch_id) ? parseInt(req.query.branch_id) : (req.user.branch_id || 1);
 
-    const result = await db.query(`
-      SELECT a.id, a.id as acq_id, a.patient_id, a.monthly_plan_amount,
-             to_char(a.start_date, 'YYYY-MM-DD') as start_date,
-             to_char(a.end_date, 'YYYY-MM-DD') as end_date,
-             a.frequency, a.status,
-             to_char(a.renewal_date, 'YYYY-MM-DD') as renewal_date,
-             a.created_at, a.package_id,
-             p.full_name as patient_name
-      FROM acq_patients a
-      JOIN patients p ON a.patient_id = p.patient_id
-      WHERE p.branch_id = $1
-      ORDER BY a.id DESC
-    `, [branchId]);
+    const [acqRes, pkgDueRes] = await Promise.all([
+      db.query(`
+        SELECT a.id, a.id as acq_id, a.patient_id, a.monthly_plan_amount,
+               to_char(a.start_date, 'YYYY-MM-DD') as start_date,
+               to_char(a.end_date, 'YYYY-MM-DD') as end_date,
+               a.frequency, a.status,
+               to_char(a.renewal_date, 'YYYY-MM-DD') as renewal_date,
+               a.created_at, a.package_id,
+               p.full_name as patient_name,
+               'acq' as source_type
+        FROM acq_patients a
+        JOIN patients p ON a.patient_id = p.patient_id
+        WHERE p.branch_id = $1
+        ORDER BY a.id DESC
+      `, [branchId]),
+      db.query(`
+        WITH pkg_bills AS (
+          SELECT DISTINCT ON (b.package_id)
+                 b.package_id,
+                 b.bill_id,
+                 b.bill_number,
+                 b.final_amount as bill_final_amount,
+                 b.status as bill_status,
+                 GREATEST(0,
+                   COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.bill_id = b.bill_id AND pay.status = 'success'), 0)
+                   - COALESCE((SELECT SUM(ref.amount) FROM refunds ref WHERE ref.bill_id = b.bill_id), 0)
+                 ) as paid_amount
+          FROM bills b
+          WHERE b.package_id IS NOT NULL
+            AND COALESCE(b.status::text, '') NOT IN ('cancelled', 'refunded')
+          ORDER BY b.package_id, b.bill_id DESC
+        )
+        SELECT pkg.package_id,
+               pkg.patient_id,
+               pkg.package_name,
+               pkg.package_type,
+               pkg.duration_days,
+               to_char(pkg.from_date, 'YYYY-MM-DD') as start_date,
+               to_char(pkg.to_date, 'YYYY-MM-DD') as renewal_date,
+               to_char(pkg.to_date, 'YYYY-MM-DD') as end_date,
+               pkg.final_amount as monthly_plan_amount,
+               COALESCE(pb.paid_amount, 0) as paid_amount,
+               CASE
+                 WHEN pb.bill_id IS NOT NULL THEN GREATEST(0, COALESCE(pb.bill_final_amount, pkg.final_amount, 0) - COALESCE(pb.paid_amount, 0))
+                 WHEN COALESCE(pkg.payment_status, 'unpaid') = 'paid' THEN 0
+                 ELSE COALESCE(pkg.final_amount, 0)
+               END as due_amount,
+               pb.bill_id,
+               pb.bill_number,
+               'Package Completed • Due Pending' as status,
+               p.full_name as patient_name,
+               'package_due' as source_type
+        FROM packages pkg
+        JOIN patients p ON pkg.patient_id = p.patient_id
+        LEFT JOIN pkg_bills pb ON pb.package_id = pkg.package_id
+        WHERE pkg.branch_id = $1
+          AND pkg.to_date <= CURRENT_DATE
+          AND COALESCE(pkg.status, 'active') != 'cancelled'
+          AND (
+            CASE
+              WHEN pb.bill_id IS NOT NULL THEN GREATEST(0, COALESCE(pb.bill_final_amount, pkg.final_amount, 0) - COALESCE(pb.paid_amount, 0))
+              WHEN COALESCE(pkg.payment_status, 'unpaid') = 'paid' THEN 0
+              ELSE COALESCE(pkg.final_amount, 0)
+            END
+          ) > 0
+        ORDER BY pkg.to_date ASC, pkg.package_id DESC
+      `, [branchId])
+    ]);
 
-    return res.json(formatResponse(true, result.rows, 'ACQ patients retrieved successfully'));
+    const combined = [...pkgDueRes.rows, ...acqRes.rows];
+    return res.json(formatResponse(true, combined, 'ACQ patients retrieved successfully'));
   } catch (err) {
     console.error('getACQPatients error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
@@ -3164,13 +3336,68 @@ async function getOCNRPatients(req, res) {
     const branchId = (req.user.role === 'super_admin' && req.query.branch_id) ? parseInt(req.query.branch_id) : (req.user.branch_id || 1);
 
     const result = await db.query(`
-      SELECT o.id, o.id as oc_nr_id, o.patient_id, o.classification, o.reason,
-             to_char(o.marked_at, 'YYYY-MM-DD HH24:MI:SS') as marked_at,
-             p.full_name as patient_name
-      FROM oc_nr_patients o
-      JOIN patients p ON o.patient_id = p.patient_id
-      WHERE p.branch_id = $1
-      ORDER BY o.id DESC
+      WITH manual_ocnr AS (
+        SELECT DISTINCT ON (o.patient_id)
+          o.id AS oc_nr_id,
+          o.id,
+          o.patient_id,
+          o.classification::text AS classification,
+          COALESCE(o.reason, 'Recorded OC / NR') AS reason,
+          o.marked_at AS sort_ts,
+          to_char(o.marked_at, 'YYYY-MM-DD HH24:MI:SS') AS marked_at,
+          p.full_name AS patient_name,
+          p.registration_id,
+          p.mobile_number,
+          NULL::text AS doctor_name
+        FROM oc_nr_patients o
+        JOIN patients p ON o.patient_id = p.patient_id
+        WHERE p.branch_id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM packages pk
+            WHERE pk.patient_id = o.patient_id AND COALESCE(pk.status, 'active') != 'cancelled'
+          )
+        ORDER BY o.patient_id, o.id DESC
+      ),
+      consult_ocnr AS (
+        SELECT DISTINCT ON (c.patient_id)
+          NULL::integer AS oc_nr_id,
+          c.consultation_id AS id,
+          c.patient_id,
+          'oc'::text AS classification,
+          COALESCE(
+            NULLIF(TRIM(c.primary_diagnosis_text), ''),
+            md.name,
+            'Consultation completed — No package'
+          ) AS reason,
+          COALESCE(c.end_time, c.updated_at, c.created_at) AS sort_ts,
+          to_char(COALESCE(c.end_time, c.updated_at, c.created_at), 'YYYY-MM-DD HH24:MI:SS') AS marked_at,
+          p.full_name AS patient_name,
+          p.registration_id,
+          p.mobile_number,
+          doc_u.full_name AS doctor_name
+        FROM consultations c
+        JOIN patients p ON c.patient_id = p.patient_id
+        LEFT JOIN master_diagnoses md ON c.primary_diagnosis_id = md.id
+        LEFT JOIN doctors d ON c.doctor_id = d.doctor_id
+        LEFT JOIN users doc_u ON d.user_id = doc_u.user_id
+        WHERE p.branch_id = $1
+          AND c.status = 'completed'
+          AND NOT EXISTS (
+            SELECT 1 FROM packages pk
+            WHERE pk.patient_id = c.patient_id AND COALESCE(pk.status, 'active') != 'cancelled'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM oc_nr_patients o2 WHERE o2.patient_id = c.patient_id
+          )
+        ORDER BY c.patient_id, c.consultation_id DESC
+      )
+      SELECT oc_nr_id, id, patient_id, classification, reason, marked_at, patient_name, registration_id, mobile_number, doctor_name
+      FROM (
+        SELECT * FROM manual_ocnr
+        UNION ALL
+        SELECT * FROM consult_ocnr
+      ) combined
+      ORDER BY sort_ts DESC
     `, [branchId]);
 
     return res.json(formatResponse(true, result.rows, 'OC/NR patients list retrieved successfully'));
