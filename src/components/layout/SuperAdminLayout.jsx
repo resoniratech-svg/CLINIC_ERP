@@ -5,6 +5,7 @@ import { Header } from './Header';
 import { useAuth } from '../../context/AuthContext';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { SuperAdminDepositNotification } from '../notifications/SuperAdminDepositNotification';
+import { SuperAdminPackageMistakeNotification } from '../notifications/SuperAdminPackageMistakeNotification';
 
 export const SuperAdminLayout = () => {
   const { token, user, isSuperAdmin, loading } = useAuth();
@@ -58,6 +59,7 @@ export const SuperAdminLayout = () => {
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         <Header onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)} />
         <SuperAdminDepositNotification />
+        <SuperAdminPackageMistakeNotification />
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>

@@ -345,6 +345,8 @@ export const proApi = {
   createPackage: (data) => axiosClient.post('/pro/packages', data),
   getPackages: (params) => axiosClient.get('/pro/packages', { params }),
   updatePackageStatus: (id, data) => axiosClient.put(`/pro/packages/${id}/status`, data),
+  reportPackageMistake: (id, data) => axiosClient.post(`/pro/packages/${id}/report-mistake`, data),
+  superAdminFixPackage: (id, data) => axiosClient.put(`/pro/packages/${id}/super-admin-fix`, data),
 
   // 6. Prescription Review & Modification
   getPrescriptionDetails: (id) => axiosClient.get(`/pro/prescriptions/${id}`),

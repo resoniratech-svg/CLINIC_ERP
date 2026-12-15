@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { proApi } from '../../api';
 import {
   LayoutDashboard,
   Users,
@@ -40,6 +41,27 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
     logs: location.pathname.startsWith('/logs') || true,
     targets: location.pathname.startsWith('/targets'),
   });
+  const [pendingPkgCorrectionsCount, setPendingPkgCorrectionsCount] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadCount = async () => {
+      try {
+        const res = await proApi.getPackages({ correction_status: 'open' });
+        if (mounted && res?.success && Array.isArray(res.data)) {
+          setPendingPkgCorrectionsCount(res.data.length);
+        }
+      } catch {
+        // non-blocking
+      }
+    };
+    loadCount();
+    const timer = setInterval(loadCount, 20000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [location.pathname]);
 
   const toggleSection = (sec) => {
     setOpenSections((prev) => ({ ...prev, [sec]: !prev[sec] }));
@@ -218,6 +240,16 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
                 </NavLink>
                 <NavLink to="/billing/cash" onClick={handleClose} className={subNavLinkClasses}>
                   Cash Day Closing Ledger
+                </NavLink>
+                <NavLink to="/billing/package-corrections" onClick={handleClose} className={subNavLinkClasses}>
+                  <span className="flex items-center justify-between w-full pr-1">
+                    <span>Package Corrections</span>
+                    {pendingPkgCorrectionsCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white leading-none">
+                        {pendingPkgCorrectionsCount}
+                      </span>
+                    )}
+                  </span>
                 </NavLink>
               </div>
             )}

@@ -66,6 +66,7 @@ import { DoctorPerformancePage } from './pages/targets/DoctorPerformancePage';
 import { BillingConfigPage } from './pages/billing/BillingConfigPage';
 import { RevenueSummaryPage } from './pages/billing/RevenueSummaryPage';
 import { CashLedgerPage } from './pages/billing/CashLedgerPage';
+import { PackageCorrectionsPage } from './pages/billing/PackageCorrectionsPage';
 import { CRMManagementPage } from './pages/crm/CRMManagementPage';
 import { AcqPatientsPage } from './pages/crm/AcqPatientsPage';
 import { OcNrPatientsPage } from './pages/crm/OcNrPatientsPage';
@@ -145,6 +146,7 @@ export default function App() {
             <Route path="billing/config" element={<BillingConfigPage />} />
             <Route path="billing/revenue" element={<RevenueSummaryPage />} />
             <Route path="billing/cash" element={<CashLedgerPage />} />
+            <Route path="billing/package-corrections" element={<PackageCorrectionsPage />} />
 
             {/* CRM */}
             <Route path="crm" element={<CRMManagementPage />} />
@@ -259,12 +261,8 @@ export default function App() {
               </PermissionGate>
             } />
 
-            {/* Tasks / Follow-ups — permission: followup */}
-            <Route path="tasks" element={
-              <PermissionGate permission="followup">
-                <MyTasksPage />
-              </PermissionGate>
-            } />
+            {/* Tasks / Follow-ups — removed from Receptionist Portal; redirect to dashboard */}
+            <Route path="tasks" element={<Navigate to="/receptionist/dashboard" replace />} />
 
             {/* Coupon Management — permission: coupon_management */}
             <Route path="coupons" element={

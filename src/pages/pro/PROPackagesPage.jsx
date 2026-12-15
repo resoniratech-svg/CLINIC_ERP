@@ -18,7 +18,8 @@ import {
   Pill,
   Trash2,
   Eye,
-  Receipt
+  Receipt,
+  MessageSquareWarning
 } from 'lucide-react';
 import { proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
@@ -59,6 +60,9 @@ export const PROPackagesPage = () => {
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [paymentModalBill, setPaymentModalBill] = useState(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [mistakeModalPkg, setMistakeModalPkg] = useState(null);
+  const [mistakeNoteText, setMistakeNoteText] = useState('');
+  const [submittingMistake, setSubmittingMistake] = useState(false);
 
   // Searchable Patient Selector State
   const [selectedPatient, setSelectedPatient] = useState(null);
@@ -647,15 +651,35 @@ export const PROPackagesPage = () => {
                       )}
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold capitalize ${
-                        pkg.status === 'active'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : pkg.status === 'expired'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-slate-100 text-slate-700'
-                      }`}>
-                        {pkg.status}
-                      </span>
+                      <div className="flex flex-col gap-1 items-start">
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold capitalize ${
+                          pkg.status === 'active'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : pkg.status === 'expired'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {pkg.status}
+                        </span>
+                        {pkg.correction_status === 'open' && (
+                          <span
+                            title={pkg.correction_note || 'Mistake reported to Super Admin'}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            <span>Correction Pending</span>
+                          </span>
+                        )}
+                        {pkg.correction_status === 'resolved' && (
+                          <span
+                            title={pkg.correction_resolution_note || 'Fixed by Super Admin'}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          >
+                            <CheckCircle className="w-2.5 h-2.5" />
+                            <span>Fixed by Admin</span>
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
@@ -691,6 +715,23 @@ export const PROPackagesPage = () => {
                           title="View Package Details & Billing Reconciliation"
                         >
                           <Eye className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMistakeModalPkg(pkg);
+                            setMistakeNoteText(pkg.correction_note || '');
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            pkg.correction_status === 'open'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
+                              : 'bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200'
+                          }`}
+                          title="Add mistake note for Super Admin to fix"
+                        >
+                          <MessageSquareWarning className="w-3 h-3" />
+                          <span>Note</span>
                         </button>
 
                         <select
@@ -1597,6 +1638,98 @@ export const PROPackagesPage = () => {
           setSelectedInvoiceId(null);
         }}
       />
+
+      {/* Report Package Mistake Note Modal */}
+      {mistakeModalPkg && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-black text-amber-800 flex items-center gap-2">
+                <MessageSquareWarning className="w-4 h-4 text-amber-600" />
+                <span>Report Package Mistake Note</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setMistakeModalPkg(null);
+                  setMistakeNoteText('');
+                }}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
+              <div className="font-bold text-slate-900">
+                {mistakeModalPkg.package_name} ({mistakeModalPkg.patient_name})
+              </div>
+              <div className="text-slate-500">
+                Type: <span className="font-semibold capitalize">{mistakeModalPkg.package_type}</span> •
+                Final Amount: <span className="font-bold text-slate-800">{formatCurrency(mistakeModalPkg.final_amount)}</span>
+                {mistakeModalPkg.latest_payment_method ? (
+                  <> • Payment: <span className="font-semibold uppercase">{mistakeModalPkg.latest_payment_method}</span></>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Describe the mistake for Super Admin *
+              </label>
+              <textarea
+                rows={4}
+                value={mistakeNoteText}
+                onChange={(e) => setMistakeNoteText(e.target.value)}
+                placeholder="e.g., Entered ₹12 instead of ₹12,000, or selected Cash instead of UPI by mistake..."
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setMistakeModalPkg(null);
+                  setMistakeNoteText('');
+                }}
+                className="px-3.5 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingMistake}
+                onClick={async () => {
+                  if (!mistakeNoteText.trim()) {
+                    showToast('Please write a note explaining the mistake', 'warning');
+                    return;
+                  }
+                  setSubmittingMistake(true);
+                  try {
+                    const res = await proApi.reportPackageMistake(mistakeModalPkg.package_id, {
+                      correction_note: mistakeNoteText.trim(),
+                    });
+                    if (res.success) {
+                      showToast('Mistake note sent to Super Admin', 'success');
+                      setMistakeModalPkg(null);
+                      setMistakeNoteText('');
+                      fetchPackages();
+                    }
+                  } catch (err) {
+                    showToast(err.response?.data?.message || err.message || 'Failed to save mistake note', 'error');
+                  } finally {
+                    setSubmittingMistake(false);
+                  }
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {submittingMistake ? 'Sending...' : 'Send Note to Super Admin'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -309,14 +309,6 @@ export const ReceptionistSidebar = ({ isMobileOpen, onCloseMobile }) => {
             </div>
           )}
 
-          {/* My Tasks — requires: followup */}
-          {canFollowup && (
-            <NavLink to="/receptionist/tasks" className={navLinkClasses} onClick={onCloseMobile}>
-              <CheckSquare className="w-4 h-4" />
-              <span>My Daily Tasks</span>
-            </NavLink>
-          )}
-
           {/* Create Lead */}
           <NavLink to="/receptionist/my-leads" className={navLinkClasses} onClick={onCloseMobile}>
             <UserPlus className="w-4 h-4 text-blue-600" />
