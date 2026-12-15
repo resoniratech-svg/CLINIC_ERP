@@ -11,7 +11,8 @@ import {
   CheckCircle,
   AlertCircle,
   Printer,
-  FileText
+  FileText,
+  MessageSquareWarning
 } from 'lucide-react';
 import { proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
@@ -80,6 +81,9 @@ export const PROPaymentsPage = () => {
 
   // Payment Receipt Modal State
   const [receiptTarget, setReceiptTarget] = useState(null);
+  const [mistakeModalPayment, setMistakeModalPayment] = useState(null);
+  const [mistakeNoteText, setMistakeNoteText] = useState('');
+  const [submittingMistake, setSubmittingMistake] = useState(false);
 
   // Form State for Record Payment
   const [payForm, setPayForm] = useState({
@@ -871,6 +875,7 @@ export const PROPaymentsPage = () => {
                   <th className="py-3.5 px-4">Patient</th>
                   <th className="py-3.5 px-4">Invoice #</th>
                   <th className="py-3.5 px-4">Payment Method</th>
+                  <th className="py-3.5 px-4">Note</th>
                   <th className="py-3.5 px-4">Amount Paid</th>
                   <th className="py-3.5 px-4">Status</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
@@ -1133,6 +1138,49 @@ export const PROPaymentsPage = () => {
                           {p.payment_method?.replace('_', ' ')}
                         </span>
                       </td>
+                      <td className="py-3.5 px-4 max-w-[200px]">
+                        <div className="flex flex-col items-start gap-1">
+                          {p.correction_note && (
+                            <span
+                              className="text-[11px] text-slate-700 font-medium line-clamp-2"
+                              title={p.correction_note}
+                            >
+                              {p.correction_note}
+                            </span>
+                          )}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {p.correction_status === 'open' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                Pending Fix
+                              </span>
+                            )}
+                            {p.correction_status === 'resolved' && (
+                              <span
+                                title={p.correction_resolution_note || 'Fixed by Super Admin'}
+                                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              >
+                                Fixed
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMistakeModalPayment(p);
+                                setMistakeNoteText(p.correction_note || '');
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                p.correction_status === 'open'
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
+                                  : 'bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200'
+                              }`}
+                              title="Add mistake note for Super Admin"
+                            >
+                              <MessageSquareWarning className="w-3 h-3" />
+                              <span>{p.correction_note ? 'Edit Note' : '+ Note'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </td>
                       <td className="py-3.5 px-4 font-mono font-black text-emerald-700">
                         {formatCurrency(p.amount)}
                       </td>
@@ -1323,6 +1371,96 @@ export const PROPaymentsPage = () => {
         isOpen={Boolean(receiptTarget)}
         onClose={() => setReceiptTarget(null)}
       />
+
+      {/* Report Payment Mistake Note Modal */}
+      {mistakeModalPayment && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-black text-amber-800 flex items-center gap-2">
+                <MessageSquareWarning className="w-4 h-4 text-amber-600" />
+                <span>Report Payment Mistake Note</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setMistakeModalPayment(null);
+                  setMistakeNoteText('');
+                }}
+                className="text-slate-400 hover:text-slate-600 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
+              <div className="font-bold text-slate-900">
+                REC-{mistakeModalPayment.payment_id} • {mistakeModalPayment.patient_name || `Patient #${mistakeModalPayment.patient_id}`}
+              </div>
+              <div className="text-slate-500">
+                Invoice: <span className="font-mono font-semibold">{mistakeModalPayment.bill_number || `Bill #${mistakeModalPayment.bill_id}`}</span> •
+                Method: <span className="font-bold uppercase text-slate-800">{mistakeModalPayment.payment_method?.replace('_', ' ')}</span> •
+                Amount: <span className="font-bold text-emerald-700">{formatCurrency(mistakeModalPayment.amount)}</span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Describe the payment mistake for Super Admin *
+              </label>
+              <textarea
+                rows={4}
+                value={mistakeNoteText}
+                onChange={(e) => setMistakeNoteText(e.target.value)}
+                placeholder="e.g., Selected Cash instead of UPI, or entered ₹1,200 instead of ₹12,000..."
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setMistakeModalPayment(null);
+                  setMistakeNoteText('');
+                }}
+                className="px-3.5 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingMistake}
+                onClick={async () => {
+                  if (!mistakeNoteText.trim()) {
+                    showToast('Please write a note explaining the mistake', 'warning');
+                    return;
+                  }
+                  setSubmittingMistake(true);
+                  try {
+                    const res = await proApi.reportPaymentMistake(mistakeModalPayment.payment_id, {
+                      correction_note: mistakeNoteText.trim(),
+                    });
+                    if (res.success) {
+                      showToast('Payment mistake note sent to Super Admin', 'success');
+                      setMistakeModalPayment(null);
+                      setMistakeNoteText('');
+                      fetchData(activeTab);
+                    }
+                  } catch (err) {
+                    showToast(err.response?.data?.message || err.message || 'Failed to save mistake note', 'error');
+                  } finally {
+                    setSubmittingMistake(false);
+                  }
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {submittingMistake ? 'Sending...' : 'Send Note to Super Admin'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

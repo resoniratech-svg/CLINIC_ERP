@@ -363,6 +363,8 @@ export const proApi = {
   // 8. Payments & Refunds
   recordPayment: (data) => axiosClient.post('/pro/payments', data),
   refundPayment: (id, data) => axiosClient.post(`/pro/payments/${id}/refund`, data),
+  reportPaymentMistake: (id, data) => axiosClient.post(`/pro/payments/${id}/report-mistake`, data),
+  superAdminFixPayment: (id, data) => axiosClient.put(`/pro/payments/${id}/super-admin-fix`, data),
   getTodayPayments: (params) => axiosClient.get('/pro/payments/today', { params }),
   getDueCollections: (params) => axiosClient.get('/pro/payments/due-collection', { params }),
   getPaymentHistory: (params) => axiosClient.get('/pro/payments/history', { params }),

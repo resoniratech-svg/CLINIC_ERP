@@ -47,9 +47,18 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
     let mounted = true;
     const loadCount = async () => {
       try {
-        const res = await proApi.getPackages({ correction_status: 'open' });
-        if (mounted && res?.success && Array.isArray(res.data)) {
-          setPendingPkgCorrectionsCount(res.data.length);
+        const [pkgRes, payRes] = await Promise.allSettled([
+          proApi.getPackages({ correction_status: 'open' }),
+          proApi.getPaymentHistory({ correction_status: 'open' }),
+        ]);
+        const pkgCnt = pkgRes.status === 'fulfilled' && pkgRes.value?.success && Array.isArray(pkgRes.value.data)
+          ? pkgRes.value.data.length
+          : 0;
+        const payCnt = payRes.status === 'fulfilled' && payRes.value?.success && Array.isArray(payRes.value.data)
+          ? payRes.value.data.length
+          : 0;
+        if (mounted) {
+          setPendingPkgCorrectionsCount(pkgCnt + payCnt);
         }
       } catch {
         // non-blocking
@@ -243,7 +252,7 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
                 </NavLink>
                 <NavLink to="/billing/package-corrections" onClick={handleClose} className={subNavLinkClasses}>
                   <span className="flex items-center justify-between w-full pr-1">
-                    <span>Package Corrections</span>
+                    <span>Package &amp; Payment Corrections</span>
                     {pendingPkgCorrectionsCount > 0 && (
                       <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white leading-none">
                         {pendingPkgCorrectionsCount}
