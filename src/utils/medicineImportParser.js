@@ -32,6 +32,10 @@ const MEDICINE_IMPORT_ALIASES = {
     'sr no', 'srno', 'sr.no', 'sr. no',
     'id', 'code', 'medicine code', 'item code',
     'sl#', 'serial#', 'number'
+  ],
+  expiry_date: [
+    'expiry date', 'expiry', 'exp date', 'exp', 'expiration date',
+    'best before', 'valid till', 'valid upto', 'exp. date', 'expirydate'
   ]
 };
 
@@ -53,7 +57,8 @@ const FIELD_LABELS = {
   medicine_name: 'Medicine Name',
   potency: 'Potency / Strength',
   quantity: 'Quantity',
-  serial: 'Serial Number / Sl.No'
+  serial: 'Serial Number / Sl.No',
+  expiry_date: 'Expiry Date'
 };
 
 /**
@@ -157,16 +162,45 @@ function resolveMedicineImportHeaders(rawHeaders) {
       serial: detectedColumns.serial ? detectedColumns.serial[0].header : null,
       medicine_name: detectedColumns.medicine_name[0].header,
       potency: detectedColumns.potency ? detectedColumns.potency[0].header : null,
-      quantity: detectedColumns.quantity ? detectedColumns.quantity[0].header : null
+      quantity: detectedColumns.quantity ? detectedColumns.quantity[0].header : null,
+      expiry_date: detectedColumns.expiry_date ? detectedColumns.expiry_date[0].header : null
     },
     columnIndexes: {
       serial: detectedColumns.serial ? detectedColumns.serial[0].index : -1,
       medicine_name: detectedColumns.medicine_name[0].index,
       potency: detectedColumns.potency ? detectedColumns.potency[0].index : -1,
-      quantity: detectedColumns.quantity ? detectedColumns.quantity[0].index : -1
+      quantity: detectedColumns.quantity ? detectedColumns.quantity[0].index : -1,
+      expiry_date: detectedColumns.expiry_date ? detectedColumns.expiry_date[0].index : -1
     },
     headerToField
   };
+}
+
+function parseOptionalExpiryDate(rawVal) {
+  if (rawVal === null || rawVal === undefined) return null;
+  if (typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 20000 && rawVal < 100000) {
+    const utcDays = Math.floor(rawVal - 25569);
+    const d = new Date(utcDays * 86400 * 1000);
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  const str = String(rawVal).replace(/^\uFEFF/, '').trim();
+  if (!str) return null;
+
+  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return null;
 }
 
 /**
@@ -291,7 +325,8 @@ function parseMedicineWorkbook(fileBuffer) {
     serial: serialIdx,
     medicine_name: medIdx,
     potency: potIdx,
-    quantity: qtyIdx
+    quantity: qtyIdx,
+    expiry_date: expiryIdx
   } = headerResolution.columnIndexes;
 
   const dataRows = [];
@@ -305,7 +340,8 @@ function parseMedicineWorkbook(fileBuffer) {
       rawSerial: serialIdx >= 0 ? String(row[serialIdx] ?? '').replace(/^\uFEFF/, '').trim() : '',
       medicineName: medIdx >= 0 ? String(row[medIdx] ?? '').replace(/^\uFEFF/, '').trim() : '',
       potency: potIdx >= 0 ? String(row[potIdx] ?? '').replace(/^\uFEFF/, '').trim() : '',
-      quantityStr: qtyIdx >= 0 ? String(row[qtyIdx] ?? '').replace(/^\uFEFF/, '').trim() : ''
+      quantityStr: qtyIdx >= 0 ? String(row[qtyIdx] ?? '').replace(/^\uFEFF/, '').trim() : '',
+      expiryDate: expiryIdx >= 0 ? parseOptionalExpiryDate(row[expiryIdx]) : null
     });
   }
 

@@ -26,6 +26,16 @@ function getEffectiveBranchId(req, fallbackBranchId = 1) {
 }
 
 let dispenseSlipsSchemaEnsured = false;
+let nullableExpiryEnsured = false;
+async function ensureMedicineStockNullableExpiry(runner = db) {
+  if (nullableExpiryEnsured) return;
+  try {
+    await runner.query(`ALTER TABLE medicine_stock ALTER COLUMN expiry_date DROP NOT NULL`);
+  } catch {
+    // ignore if already nullable
+  }
+  nullableExpiryEnsured = true;
+}
 async function ensureDispenseSlipsTable(runner = db) {
   if (dispenseSlipsSchemaEnsured) return;
   await runner.query(`
@@ -106,7 +116,7 @@ async function getDashboard(req, res) {
       LEFT JOIN (
         SELECT medicine_id, COALESCE(SUM(quantity), 0) as total_qty
         FROM medicine_stock
-        WHERE branch_id = $1 AND expiry_date >= CURRENT_DATE
+        WHERE branch_id = $1 AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
         GROUP BY medicine_id
       ) s ON mm.id = s.medicine_id
       WHERE COALESCE(s.total_qty, 0) <= mm.reorder_level AND mm.status = 'active'
@@ -127,7 +137,7 @@ async function getDashboard(req, res) {
       LEFT JOIN (
         SELECT medicine_id, COALESCE(SUM(quantity), 0) as total_qty
         FROM medicine_stock
-        WHERE branch_id = $1 AND expiry_date >= CURRENT_DATE
+        WHERE branch_id = $1 AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
         GROUP BY medicine_id
       ) s ON mm.id = s.medicine_id
       WHERE COALESCE(s.total_qty, 0) = 0 AND mm.status = 'active'
@@ -527,7 +537,7 @@ async function checkPrescriptionStock(req, res) {
       // Aggregate both non-expired positive stock and expired positive stock in this branch
       const stockSumRes = await db.query(`
         SELECT
-          COALESCE(SUM(quantity) FILTER (WHERE expiry_date >= CURRENT_DATE AND quantity > 0), 0) as avail_qty,
+          COALESCE(SUM(quantity) FILTER (WHERE (expiry_date IS NULL OR expiry_date >= CURRENT_DATE) AND quantity > 0), 0) as avail_qty,
           COALESCE(SUM(quantity) FILTER (WHERE expiry_date < CURRENT_DATE AND quantity > 0), 0) as expired_qty,
           COUNT(*) as total_batches_count
         FROM medicine_stock
@@ -601,7 +611,7 @@ async function getMedicineBatches(req, res) {
       SELECT ms.*, mm.medicine_name, mm.strength as potency
       FROM medicine_stock ms
       JOIN medicine_master mm ON ms.medicine_id = mm.id
-      WHERE ms.medicine_id = $1 AND ms.branch_id = $2 AND ms.quantity > 0 AND ms.expiry_date >= CURRENT_DATE
+      WHERE ms.medicine_id = $1 AND ms.branch_id = $2 AND ms.quantity > 0 AND (ms.expiry_date IS NULL OR ms.expiry_date >= CURRENT_DATE)
       ORDER BY ms.expiry_date ASC
     `, [medicineId, branchId]);
 
@@ -666,7 +676,7 @@ async function selectBatch(req, res) {
     const earliestRes = await db.query(`
       SELECT id, batch_number, expiry_date
       FROM medicine_stock
-      WHERE medicine_id = $1 AND branch_id = $2 AND quantity > 0 AND expiry_date >= CURRENT_DATE
+      WHERE medicine_id = $1 AND branch_id = $2 AND quantity > 0 AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
       ORDER BY expiry_date ASC
       LIMIT 1
     `, [item.medicine_id, branchId]);
@@ -901,7 +911,7 @@ async function completeDispensing(req, res) {
         // 1. Check if a single batch can fulfill dQty
         const singleBatchRes = await client.query(`
           SELECT * FROM medicine_stock
-          WHERE medicine_id = $1 AND branch_id = $2 AND expiry_date >= CURRENT_DATE AND quantity >= $3
+          WHERE medicine_id = $1 AND branch_id = $2 AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE) AND quantity >= $3
           ORDER BY expiry_date ASC LIMIT 1 FOR UPDATE
         `, [itemRow.medicine_id, branchId, dQty]);
 
@@ -952,7 +962,7 @@ async function completeDispensing(req, res) {
         // 2. Rule 8: Partial stock across multiple valid batches -> allocate in FEFO order
         const multiBatchesRes = await client.query(`
           SELECT * FROM medicine_stock
-          WHERE medicine_id = $1 AND branch_id = $2 AND expiry_date >= CURRENT_DATE AND quantity > 0
+          WHERE medicine_id = $1 AND branch_id = $2 AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE) AND quantity > 0
           ORDER BY expiry_date ASC FOR UPDATE
         `, [itemRow.medicine_id, branchId]);
 
@@ -1513,6 +1523,7 @@ async function createMedicine(req, res) {
       strength, 
       potency, 
       quantity,
+      expiry_date,
       generic_name, 
       medicine_type, 
       unit, 
@@ -1541,6 +1552,12 @@ async function createMedicine(req, res) {
       }
     }
 
+    const cleanExpiryDate = expiry_date ? String(expiry_date).trim() : null;
+    if (numQty !== null && numQty > 0 && !cleanExpiryDate) {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, 'Expiry Date is required when adding stock quantity'));
+    }
+
     // Duplicate check: if duplicate exists (treating NULL and "" strength identically), MERGE instead of erroring
     const dupCheck = await client.query(
       `SELECT id, serial_number, medicine_name, strength 
@@ -1564,10 +1581,10 @@ async function createMedicine(req, res) {
         await client.query(`
           INSERT INTO medicine_stock (
             medicine_id, batch_number, expiry_date, quantity, branch_id, received_date
-          ) VALUES ($1, $2, CURRENT_DATE + INTERVAL '2 years', $3, $4, CURRENT_DATE)
+          ) VALUES ($1, $2, $3::date, $4, $5, CURRENT_DATE)
           ON CONFLICT (medicine_id, batch_number) 
-          DO UPDATE SET quantity = medicine_stock.quantity + $3, updated_at = now()
-        `, [existingMed.id, batchNum, numQty, branchId]);
+          DO UPDATE SET quantity = medicine_stock.quantity + $4, expiry_date = EXCLUDED.expiry_date, updated_at = now()
+        `, [existingMed.id, batchNum, cleanExpiryDate, numQty, branchId]);
 
         await client.query(`
           INSERT INTO stock_transactions (
@@ -1644,11 +1661,11 @@ async function createMedicine(req, res) {
       const stockRes = await client.query(`
         INSERT INTO medicine_stock (
           medicine_id, batch_number, expiry_date, quantity, branch_id, received_date
-        ) VALUES ($1, $2, CURRENT_DATE + INTERVAL '2 years', $3, $4, CURRENT_DATE)
+        ) VALUES ($1, $2, $3::date, $4, $5, CURRENT_DATE)
         ON CONFLICT (medicine_id, batch_number) 
-        DO UPDATE SET quantity = medicine_stock.quantity + $3, updated_at = now()
+        DO UPDATE SET quantity = medicine_stock.quantity + $4, expiry_date = EXCLUDED.expiry_date, updated_at = now()
         RETURNING *
-      `, [createdMed.id, batchNum, numQty, branchId]);
+      `, [createdMed.id, batchNum, cleanExpiryDate, numQty, branchId]);
 
       await client.query(`
         INSERT INTO stock_transactions (
@@ -2211,7 +2228,7 @@ async function previewMedicineImport(req, res) {
     }
 
     for (const item of dataRows) {
-      const { rowNum, rawSerial, medicineName, potency, quantityStr } = item;
+      const { rowNum, rawSerial, medicineName, potency, quantityStr, expiryDate } = item;
       const normalizedPotency = (potency || '').trim();
       const serialCheck = resolveOptionalSerial(rawSerial);
       const explicitSerial = serialCheck.serial;
@@ -2324,6 +2341,7 @@ async function previewMedicineImport(req, res) {
           medicine_name: medicineName.trim(),
           strength: normalizedPotency || null,
           quantity: parsedQty,
+          expiry_date: expiryDate || null,
           action: 'merge',
           existing_id: dbMatch.id,
           existing_serial: dbMatch.serial_number
@@ -2345,6 +2363,7 @@ async function previewMedicineImport(req, res) {
           medicine_name: medicineName.trim(),
           strength: normalizedPotency || null,
           quantity: parsedQty,
+          expiry_date: expiryDate || null,
           action: 'create'
         });
       }
@@ -2382,6 +2401,7 @@ async function previewMedicineImport(req, res) {
 async function confirmMedicineImport(req, res) {
   const client = await db.pool.connect();
   try {
+    await ensureMedicineStockNullableExpiry(client);
     let itemsToImport = [];
     let fileName = req.body.file_name || 'excel_import.xlsx';
     let rowIssues = [];
@@ -2553,6 +2573,8 @@ async function confirmMedicineImport(req, res) {
       const key = `${medName.toLowerCase().replace(/\s+/g, ' ')}|${potency.toLowerCase()}`;
       const existingMatch = activeDbMap.get(key);
 
+      const itemExpiryDate = item.expiry_date ? String(item.expiry_date).trim() : null;
+
       // CASE 1: MATCHES EXISTING DB MEDICINE -> MERGE STOCK & TOUCH TIMESTAMP
       if (existingMatch) {
         if (qty > 0) {
@@ -2560,10 +2582,10 @@ async function confirmMedicineImport(req, res) {
           await client.query(`
             INSERT INTO medicine_stock (
               medicine_id, batch_number, expiry_date, quantity, branch_id, received_date
-            ) VALUES ($1, $2, CURRENT_DATE + INTERVAL '2 years', $3, $4, CURRENT_DATE)
+            ) VALUES ($1, $2, $3::date, $4, $5, CURRENT_DATE)
             ON CONFLICT (medicine_id, batch_number)
-            DO UPDATE SET quantity = medicine_stock.quantity + $3, updated_at = now()
-          `, [existingMatch.id, batchNum, qty, branchId]);
+            DO UPDATE SET quantity = medicine_stock.quantity + $4, expiry_date = COALESCE(EXCLUDED.expiry_date, medicine_stock.expiry_date), updated_at = now()
+          `, [existingMatch.id, batchNum, itemExpiryDate, qty, branchId]);
 
           await client.query(`
             INSERT INTO stock_transactions (
@@ -2611,10 +2633,10 @@ async function confirmMedicineImport(req, res) {
         await client.query(`
           INSERT INTO medicine_stock (
             medicine_id, batch_number, expiry_date, quantity, branch_id, received_date
-          ) VALUES ($1, $2, CURRENT_DATE + INTERVAL '2 years', $3, $4, CURRENT_DATE)
+          ) VALUES ($1, $2, $3::date, $4, $5, CURRENT_DATE)
           ON CONFLICT (medicine_id, batch_number)
-          DO UPDATE SET quantity = medicine_stock.quantity + $3, updated_at = now()
-        `, [createdMed.id, batchNum, qty, branchId]);
+          DO UPDATE SET quantity = medicine_stock.quantity + $4, expiry_date = COALESCE(EXCLUDED.expiry_date, medicine_stock.expiry_date), updated_at = now()
+        `, [createdMed.id, batchNum, itemExpiryDate, qty, branchId]);
 
         await client.query(`
           INSERT INTO stock_transactions (
