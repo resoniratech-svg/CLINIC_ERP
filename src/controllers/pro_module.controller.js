@@ -1461,11 +1461,29 @@ async function createPackage(req, res) {
   }
 }
 
+let packageCorrectionColsEnsured = false;
+async function ensurePackageCorrectionColumns(client = db) {
+  if (packageCorrectionColsEnsured) return;
+  await client.query(`
+    ALTER TABLE packages
+      ADD COLUMN IF NOT EXISTS correction_note TEXT,
+      ADD COLUMN IF NOT EXISTS correction_status VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS correction_noted_by INTEGER,
+      ADD COLUMN IF NOT EXISTS correction_noted_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS correction_resolved_by INTEGER,
+      ADD COLUMN IF NOT EXISTS correction_resolved_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS correction_resolution_note TEXT
+  `);
+  packageCorrectionColsEnsured = true;
+}
+
 async function getPackages(req, res) {
   try {
+    await ensurePackageCorrectionColumns(db);
     const patientId = req.query.patient_id ? parseInt(req.query.patient_id) : null;
     const packageId = req.query.package_id ? parseInt(req.query.package_id) : null;
     const status = req.query.status;
+    const correctionStatus = req.query.correction_status;
 
     // Dynamic expired update check
     await db.query(`
@@ -1476,6 +1494,8 @@ async function getPackages(req, res) {
 
     let query = `
       SELECT p.*, pt.full_name as patient_name,
+             cu.full_name as correction_noted_by_name,
+             ru.full_name as correction_resolved_by_name,
              COALESCE(pr.id, p.prescription_id) as prescription_id,
              COALESCE(pr.pharmacy_status, 'pending') as pharmacy_status,
              b.bill_id as invoice_id,
@@ -1485,6 +1505,9 @@ async function getPackages(req, res) {
              b.bill_discount as invoice_discount,
              b.bill_final_amount as invoice_final_amount,
              COALESCE(b.paid_amount, 0) as invoice_paid_amount,
+             b.latest_payment_id,
+             b.latest_payment_method,
+             COALESCE(b.payments_list, '[]'::json) as payments_list,
              COALESCE(
                (SELECT COUNT(*) FROM prescription_items pi WHERE pi.prescription_id = COALESCE(pr.id, p.prescription_id)),
                0
@@ -1512,11 +1535,17 @@ async function getPackages(req, res) {
              ) as prescription_medicines
       FROM packages p
       JOIN patients pt ON p.patient_id = pt.patient_id
+      LEFT JOIN users cu ON p.correction_noted_by = cu.user_id
+      LEFT JOIN users ru ON p.correction_resolved_by = ru.user_id
       LEFT JOIN prescriptions pr ON pr.package_id = p.package_id OR p.prescription_id = pr.id
       LEFT JOIN LATERAL (
         SELECT b_sub.bill_id, b_sub.bill_number, b_sub.created_at as invoice_date, b_sub.amount as bill_subtotal,
                b_sub.discount_amount as bill_discount, b_sub.final_amount as bill_final_amount, b_sub.status as bill_status,
-               COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = b_sub.bill_id AND py.status = 'success'), 0) as paid_amount
+               COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = b_sub.bill_id AND py.status = 'success'), 0) as paid_amount,
+               (SELECT py.payment_id FROM payments py WHERE py.bill_id = b_sub.bill_id AND py.status = 'success' ORDER BY py.payment_id DESC LIMIT 1) as latest_payment_id,
+               (SELECT py.payment_method FROM payments py WHERE py.bill_id = b_sub.bill_id AND py.status = 'success' ORDER BY py.payment_id DESC LIMIT 1) as latest_payment_method,
+               (SELECT json_agg(json_build_object('payment_id', py.payment_id, 'amount', py.amount, 'payment_method', py.payment_method, 'payment_date', py.payment_date) ORDER BY py.payment_id DESC)
+                FROM payments py WHERE py.bill_id = b_sub.bill_id AND py.status = 'success') as payments_list
         FROM bills b_sub
         WHERE b_sub.package_id = p.package_id AND b_sub.status != 'cancelled'
         ORDER BY b_sub.bill_id DESC
@@ -1541,6 +1570,12 @@ async function getPackages(req, res) {
     if (req.user && req.user.role !== 'super_admin') {
       conditions.push(`p.branch_id = $${params.length + 1}`);
       params.push(req.user.branch_id || 1);
+    }
+    if (correctionStatus === 'any') {
+      conditions.push(`p.correction_status IS NOT NULL`);
+    } else if (correctionStatus) {
+      conditions.push(`p.correction_status = $${params.length + 1}`);
+      params.push(correctionStatus);
     }
 
     if (conditions.length > 0) {
@@ -1615,6 +1650,213 @@ async function updatePackageStatus(req, res) {
   } catch (err) {
     console.error('updatePackageStatus error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function reportPackageMistake(req, res) {
+  try {
+    await ensurePackageCorrectionColumns(db);
+    const packageId = parseInt(req.params.id, 10);
+    const { correction_note } = req.body;
+    if (!packageId || !correction_note || !String(correction_note).trim()) {
+      return res.status(400).json(formatResponse(false, null, 'Package ID and correction note are required'));
+    }
+
+    const result = await db.query(`
+      UPDATE packages
+      SET correction_note = $1,
+          correction_status = 'open',
+          correction_noted_by = $2,
+          correction_noted_at = now(),
+          correction_resolved_by = NULL,
+          correction_resolved_at = NULL,
+          correction_resolution_note = NULL,
+          updated_at = now()
+      WHERE package_id = $3
+      RETURNING *
+    `, [String(correction_note).trim(), req.user.user_id, packageId]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Package not found'));
+    }
+
+    res.locals.auditEntry = { module: 'PRO Packages', action: 'Report Package Mistake', recordId: packageId, newValue: result.rows[0] };
+    return res.json(formatResponse(true, result.rows[0], 'Mistake note sent to Super Admin for correction'));
+  } catch (err) {
+    console.error('reportPackageMistake error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function superAdminFixPackage(req, res) {
+  const client = await db.pool.connect();
+  try {
+    await ensurePackageCorrectionColumns(client);
+    const packageId = parseInt(req.params.id, 10);
+    if (!packageId) {
+      return res.status(400).json(formatResponse(false, null, 'Valid package ID is required'));
+    }
+
+    const {
+      package_name,
+      package_type,
+      from_date,
+      duration_days,
+      package_amount,
+      discount_amount,
+      payment_id,
+      payment_method,
+      paid_amount,
+      resolution_note
+    } = req.body;
+
+    await client.query('BEGIN');
+
+    const pkgRes = await client.query(`SELECT * FROM packages WHERE package_id = $1 FOR UPDATE`, [packageId]);
+    if (pkgRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json(formatResponse(false, null, 'Package not found'));
+    }
+    const existingPkg = pkgRes.rows[0];
+
+    const nextName = package_name !== undefined && String(package_name).trim() ? String(package_name).trim() : existingPkg.package_name;
+    const nextType = package_type || existingPkg.package_type || 'monthly';
+    const nextFromDate = from_date || formatDateString(existingPkg.from_date);
+
+    const typeDurations = { monthly: 30, quarterly: 90, half_yearly: 180, yearly: 365 };
+    const nextDuration = nextType === 'custom'
+      ? (parseInt(duration_days, 10) || existingPkg.duration_days || 30)
+      : (typeDurations[nextType] || parseInt(duration_days, 10) || existingPkg.duration_days || 30);
+
+    const fromObj = new Date(nextFromDate);
+    if (Number.isNaN(fromObj.getTime())) {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, 'Invalid from_date'));
+    }
+    const toObj = new Date(fromObj.getTime());
+    toObj.setDate(toObj.getDate() + nextDuration);
+    const nextToDate = toObj.toISOString().split('T')[0];
+
+    const nextPkgAmt = package_amount !== undefined ? parseFloat(package_amount) : parseFloat(existingPkg.package_amount || 0);
+    const nextDiscAmt = discount_amount !== undefined ? parseFloat(discount_amount) : parseFloat(existingPkg.discount_amount || 0);
+    if (Number.isNaN(nextPkgAmt) || nextPkgAmt < 0 || Number.isNaN(nextDiscAmt) || nextDiscAmt < 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, 'Package and discount amounts must be non-negative'));
+    }
+    const nextFinalAmt = Math.max(0, nextPkgAmt - nextDiscAmt);
+
+    // Update linked active bill (if any)
+    const billRes = await client.query(`
+      SELECT * FROM bills
+      WHERE package_id = $1 AND COALESCE(status::text, '') != 'cancelled'
+      ORDER BY bill_id DESC LIMIT 1 FOR UPDATE
+    `, [packageId]);
+
+    let linkedBill = billRes.rows[0] || null;
+    if (linkedBill) {
+      await client.query(`
+        UPDATE bills
+        SET amount = $1, discount_amount = $2, final_amount = $3, updated_at = now()
+        WHERE bill_id = $4
+      `, [nextPkgAmt, nextDiscAmt, nextFinalAmt, linkedBill.bill_id]);
+
+      // Fix payment method / paid amount if provided
+      if (payment_method !== undefined || paid_amount !== undefined) {
+        let targetPaymentId = payment_id ? parseInt(payment_id, 10) : null;
+        if (!targetPaymentId) {
+          const lastPayRes = await client.query(`
+            SELECT payment_id FROM payments
+            WHERE bill_id = $1 AND status = 'success'
+            ORDER BY payment_id DESC LIMIT 1
+          `, [linkedBill.bill_id]);
+          targetPaymentId = lastPayRes.rows[0]?.payment_id || null;
+        }
+
+        if (targetPaymentId) {
+          const cleanMethod = payment_method ? String(payment_method).trim().toLowerCase() : null;
+          const cleanPaid = paid_amount !== undefined && paid_amount !== '' && paid_amount !== null
+            ? Math.max(0, parseFloat(paid_amount))
+            : null;
+          await client.query(`
+            UPDATE payments
+            SET payment_method = COALESCE($1, payment_method),
+                amount = COALESCE($2, amount)
+            WHERE payment_id = $3 AND bill_id = $4
+          `, [cleanMethod, cleanPaid, targetPaymentId, linkedBill.bill_id]);
+        }
+      }
+    }
+
+    // Recompute net paid & due balance
+    let netPaid = 0;
+    if (linkedBill) {
+      const paidAgg = await client.query(`
+        SELECT GREATEST(0,
+          COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = $1 AND status = 'success'), 0) -
+          COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = $1), 0)
+        ) as net_paid
+      `, [linkedBill.bill_id]);
+      netPaid = parseFloat(paidAgg.rows[0]?.net_paid || 0);
+
+      const newDue = Math.max(0, nextFinalAmt - netPaid);
+      const dueRes = await client.query(`SELECT id FROM due_patients WHERE bill_id = $1 ORDER BY id DESC LIMIT 1`, [linkedBill.bill_id]);
+      if (newDue > 0.01) {
+        if (dueRes.rows.length > 0) {
+          await client.query(`UPDATE due_patients SET due_amount = $1, status = 'pending' WHERE bill_id = $2`, [newDue, linkedBill.bill_id]);
+        } else {
+          await client.query(`
+            INSERT INTO due_patients (patient_id, bill_id, due_amount, status, branch_id)
+            VALUES ($1, $2, $3, 'pending', $4)
+          `, [existingPkg.patient_id, linkedBill.bill_id, newDue, existingPkg.branch_id]);
+        }
+      } else if (dueRes.rows.length > 0) {
+        await client.query(`UPDATE due_patients SET due_amount = 0, status = 'paid' WHERE bill_id = $1`, [linkedBill.bill_id]);
+      }
+    }
+
+    const nextPayStatus = linkedBill
+      ? (netPaid >= nextFinalAmt && nextFinalAmt >= 0 ? 'paid' : (netPaid > 0 ? 'partially_paid' : 'unpaid'))
+      : existingPkg.payment_status;
+
+    const updatedPkg = await client.query(`
+      UPDATE packages
+      SET package_name = $1,
+          package_type = $2,
+          from_date = $3,
+          to_date = $4,
+          duration_days = $5,
+          package_amount = $6,
+          discount_amount = $7,
+          final_amount = $8,
+          payment_status = $9,
+          correction_status = CASE WHEN correction_status IS NOT NULL THEN 'resolved' ELSE correction_status END,
+          correction_resolved_by = $10,
+          correction_resolved_at = now(),
+          correction_resolution_note = COALESCE($11, correction_resolution_note),
+          updated_at = now()
+      WHERE package_id = $12
+      RETURNING *
+    `, [
+      nextName, nextType, nextFromDate, nextToDate, nextDuration,
+      nextPkgAmt, nextDiscAmt, nextFinalAmt, nextPayStatus,
+      req.user.user_id, resolution_note ? String(resolution_note).trim() : null, packageId
+    ]);
+
+    await client.query('COMMIT');
+    res.locals.auditEntry = {
+      module: 'Super Admin Package Corrections',
+      action: 'Fix Package Enrollment',
+      recordId: packageId,
+      oldValue: existingPkg,
+      newValue: updatedPkg.rows[0]
+    };
+    return res.json(formatResponse(true, updatedPkg.rows[0], 'Package enrollment corrected successfully'));
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('superAdminFixPackage error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  } finally {
+    client.release();
   }
 }
 
@@ -4726,6 +4968,8 @@ module.exports = {
   createPackage,
   getPackages,
   updatePackageStatus,
+  reportPackageMistake,
+  superAdminFixPackage,
   getPrescriptionDetails,
   modifyPrescriptionItem,
   getPrescriptionItemModifications,

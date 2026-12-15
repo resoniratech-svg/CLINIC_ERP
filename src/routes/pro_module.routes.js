@@ -33,6 +33,8 @@ router.post('/packages', proController.createPackage);
 router.post('/packages/enroll', proController.createPackage);
 router.get('/packages', proController.getPackages);
 router.put('/packages/:id/status', proController.updatePackageStatus);
+router.post('/packages/:id/report-mistake', proController.reportPackageMistake);
+router.put('/packages/:id/super-admin-fix', authorizeRoles('super_admin'), proController.superAdminFixPackage);
 
 // 6. Prescription Review & Modification
 router.get('/prescriptions/:id', proController.getPrescriptionDetails);
