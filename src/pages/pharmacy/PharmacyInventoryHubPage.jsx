@@ -62,11 +62,12 @@ export const PharmacyInventoryHubPage = () => {
   // 2. Stock state
   const [stockList, setStockList] = useState([]);
 
-  // 3. Formulary Add Medicine state (Canonical 4 fields)
+  // 3. Formulary Add Medicine state (Canonical 4 fields + expiry date)
   const [tabAddForm, setTabAddForm] = useState({
     medicine_name: '',
     strength: '',
     quantity: '',
+    expiry_date: '',
   });
   const [tabAddSerial, setTabAddSerial] = useState('');
   const [tabAddLoadingSerial, setTabAddLoadingSerial] = useState(false);
@@ -144,6 +145,7 @@ export const PharmacyInventoryHubPage = () => {
             medicine_name: matchedMed?.medicine_name || urlMedicineName || '',
             strength: matchedMed?.strength || urlStrength || '',
             quantity: urlQty || '',
+            expiry_date: '',
           });
         }
 
@@ -382,6 +384,10 @@ export const PharmacyInventoryHubPage = () => {
       showToast('Quantity cannot be negative', 'warning');
       return;
     }
+    if (tabAddForm.quantity !== '' && parseInt(tabAddForm.quantity, 10) > 0 && !tabAddForm.expiry_date) {
+      showToast('Expiry Date is required when adding stock quantity', 'warning');
+      return;
+    }
 
     const trimmedStrength = tabAddForm.strength.trim();
     setTabAddSaving(true);
@@ -390,6 +396,7 @@ export const PharmacyInventoryHubPage = () => {
         medicine_name: tabAddForm.medicine_name.trim(),
         strength: trimmedStrength || null,
         quantity: tabAddForm.quantity !== '' ? parseInt(tabAddForm.quantity, 10) : undefined,
+        expiry_date: tabAddForm.expiry_date || undefined,
       });
 
       if (res.success) {
@@ -401,6 +408,7 @@ export const PharmacyInventoryHubPage = () => {
           medicine_name: '',
           strength: '',
           quantity: '',
+          expiry_date: '',
         });
         navigate(safeReturnTo || '/pharmacy/inventory/medicines', { replace: Boolean(safeReturnTo) });
       } else {
@@ -769,7 +777,7 @@ export const PharmacyInventoryHubPage = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {stockList.map((s) => {
-                      const isExpired = new Date(s.expiry_date) < new Date();
+                      const isExpired = s.expiry_date ? new Date(s.expiry_date) < new Date() : false;
                       const isLow = s.quantity <= (s.reorder_level || 10);
                       return (
                         <tr key={s.id} className="hover:bg-slate-50/70 transition">
@@ -784,7 +792,7 @@ export const PharmacyInventoryHubPage = () => {
                                 isExpired ? 'text-red-600 font-bold' : 'text-slate-700'
                               }`}
                             >
-                              {s.expiry_date ? new Date(s.expiry_date).toLocaleDateString() : 'N/A'}
+                              {s.expiry_date ? new Date(s.expiry_date).toLocaleDateString() : '—'}
                             </span>
                           </td>
                           <td className="p-4">
@@ -893,6 +901,19 @@ export const PharmacyInventoryHubPage = () => {
                   value={tabAddForm.quantity}
                   onChange={(e) => setTabAddForm({ ...tabAddForm, quantity: e.target.value })}
                   placeholder="e.g. 100 (leave empty if no initial stock)"
+                  className="w-full bg-white border border-slate-200 text-slate-800 text-xs font-mono rounded-xl p-3 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Expiry Date {tabAddForm.quantity !== '' && parseInt(tabAddForm.quantity, 10) > 0 ? '*' : '(Required if adding quantity)'}
+                </label>
+                <input
+                  type="date"
+                  required={tabAddForm.quantity !== '' && parseInt(tabAddForm.quantity, 10) > 0}
+                  value={tabAddForm.expiry_date}
+                  onChange={(e) => setTabAddForm({ ...tabAddForm, expiry_date: e.target.value })}
                   className="w-full bg-white border border-slate-200 text-slate-800 text-xs font-mono rounded-xl p-3 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
                 />
               </div>
