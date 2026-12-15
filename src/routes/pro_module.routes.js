@@ -54,6 +54,8 @@ router.get('/invoices/:id', proController.getBillDetails);
 // 8. Payments & Doctor Target Attribution
 router.post('/payments', proController.recordPayment);
 router.post('/payments/:id/refund', proController.refundPayment);
+router.post('/payments/:id/report-mistake', proController.reportPaymentMistake);
+router.put('/payments/:id/super-admin-fix', authorizeRoles('super_admin'), proController.superAdminFixPayment);
 router.get('/payments/today', proController.getTodayPayments);
 router.get('/payments/due-collection', proController.getDueCollections);
 router.get('/payments/due-collections', proController.getDueCollections);

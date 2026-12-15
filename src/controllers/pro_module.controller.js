@@ -3027,8 +3027,25 @@ async function getRefundById(req, res) {
   }
 }
 
+let paymentCorrectionColsEnsured = false;
+async function ensurePaymentCorrectionColumns(client = db) {
+  if (paymentCorrectionColsEnsured) return;
+  await client.query(`
+    ALTER TABLE payments
+      ADD COLUMN IF NOT EXISTS correction_note TEXT,
+      ADD COLUMN IF NOT EXISTS correction_status VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS correction_noted_by INTEGER,
+      ADD COLUMN IF NOT EXISTS correction_noted_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS correction_resolved_by INTEGER,
+      ADD COLUMN IF NOT EXISTS correction_resolved_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS correction_resolution_note TEXT
+  `);
+  paymentCorrectionColsEnsured = true;
+}
+
 async function getTodayPayments(req, res) {
   try {
+    await ensurePaymentCorrectionColumns(db);
     const rawDate = req.query.date ? String(req.query.date).trim() : '';
     const filterDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
 
@@ -3040,10 +3057,14 @@ async function getTodayPayments(req, res) {
         b.bill_number,
         b.final_amount as bill_final_amount,
         b.status as bill_status,
+        cu.full_name as correction_noted_by_name,
+        ru.full_name as correction_resolved_by_name,
         COALESCE((SELECT SUM(amount) FROM refunds WHERE payment_id = p.payment_id), 0) as refunded_amount
       FROM payments p
       JOIN patients pt ON p.patient_id = pt.patient_id
       LEFT JOIN bills b ON p.bill_id = b.bill_id
+      LEFT JOIN users cu ON p.correction_noted_by = cu.user_id
+      LEFT JOIN users ru ON p.correction_resolved_by = ru.user_id
       WHERE DATE(p.payment_date AT TIME ZONE 'Asia/Kolkata') = COALESCE($1::date, (now() AT TIME ZONE 'Asia/Kolkata')::date)
       ORDER BY p.payment_id DESC
     `, [filterDate]);
@@ -3073,7 +3094,9 @@ async function getDueCollections(req, res) {
 
 async function getPaymentHistory(req, res) {
   try {
-    const result = await db.query(`
+    await ensurePaymentCorrectionColumns(db);
+    const correctionStatus = req.query.correction_status;
+    let query = `
       SELECT
         p.*,
         pt.full_name as patient_name,
@@ -3081,16 +3104,157 @@ async function getPaymentHistory(req, res) {
         b.bill_number,
         b.final_amount as bill_final_amount,
         b.status as bill_status,
+        cu.full_name as correction_noted_by_name,
+        ru.full_name as correction_resolved_by_name,
         COALESCE((SELECT SUM(amount) FROM refunds WHERE payment_id = p.payment_id), 0) as refunded_amount
       FROM payments p
       JOIN patients pt ON p.patient_id = pt.patient_id
       LEFT JOIN bills b ON p.bill_id = b.bill_id
-      ORDER BY p.payment_id DESC
-    `);
+      LEFT JOIN users cu ON p.correction_noted_by = cu.user_id
+      LEFT JOIN users ru ON p.correction_resolved_by = ru.user_id
+    `;
+    const params = [];
+    if (correctionStatus === 'any') {
+      query += ` WHERE p.correction_status IS NOT NULL`;
+    } else if (correctionStatus) {
+      params.push(correctionStatus);
+      query += ` WHERE p.correction_status = $1`;
+    }
+    query += ` ORDER BY p.payment_id DESC`;
+
+    const result = await db.query(query, params);
     return res.json(formatResponse(true, result.rows, 'Payment history retrieved successfully'));
   } catch (err) {
     console.error('getPaymentHistory error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function reportPaymentMistake(req, res) {
+  try {
+    await ensurePaymentCorrectionColumns(db);
+    const paymentId = parseInt(req.params.id, 10);
+    const { correction_note } = req.body;
+    if (!paymentId || !correction_note || !String(correction_note).trim()) {
+      return res.status(400).json(formatResponse(false, null, 'Payment ID and correction note are required'));
+    }
+
+    const result = await db.query(`
+      UPDATE payments
+      SET correction_note = $1,
+          correction_status = 'open',
+          correction_noted_by = $2,
+          correction_noted_at = now(),
+          correction_resolved_by = NULL,
+          correction_resolved_at = NULL,
+          correction_resolution_note = NULL
+      WHERE payment_id = $3
+      RETURNING *
+    `, [String(correction_note).trim(), req.user.user_id, paymentId]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Payment record not found'));
+    }
+
+    res.locals.auditEntry = { module: 'PRO Payments', action: 'Report Payment Mistake', recordId: paymentId, newValue: result.rows[0] };
+    return res.json(formatResponse(true, result.rows[0], 'Payment mistake note sent to Super Admin'));
+  } catch (err) {
+    console.error('reportPaymentMistake error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function superAdminFixPayment(req, res) {
+  const client = await db.pool.connect();
+  try {
+    await ensurePaymentCorrectionColumns(client);
+    const paymentId = parseInt(req.params.id, 10);
+    if (!paymentId) {
+      return res.status(400).json(formatResponse(false, null, 'Valid payment ID is required'));
+    }
+
+    const { payment_method, amount, resolution_note } = req.body;
+
+    await client.query('BEGIN');
+
+    const payRes = await client.query(`SELECT * FROM payments WHERE payment_id = $1 FOR UPDATE`, [paymentId]);
+    if (payRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json(formatResponse(false, null, 'Payment record not found'));
+    }
+    const existingPay = payRes.rows[0];
+
+    const nextMethod = payment_method ? String(payment_method).trim().toLowerCase() : existingPay.payment_method;
+    const nextAmt = amount !== undefined && amount !== '' && amount !== null
+      ? parseFloat(amount)
+      : parseFloat(existingPay.amount || 0);
+    if (Number.isNaN(nextAmt) || nextAmt < 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json(formatResponse(false, null, 'Amount must be a valid non-negative number'));
+    }
+
+    const updatedPayRes = await client.query(`
+      UPDATE payments
+      SET payment_method = $1,
+          amount = $2,
+          correction_status = CASE WHEN correction_status IS NOT NULL THEN 'resolved' ELSE correction_status END,
+          correction_resolved_by = $3,
+          correction_resolved_at = now(),
+          correction_resolution_note = COALESCE($4, correction_resolution_note)
+      WHERE payment_id = $5
+      RETURNING *
+    `, [nextMethod, nextAmt, req.user.user_id, resolution_note ? String(resolution_note).trim() : null, paymentId]);
+
+    if (existingPay.bill_id) {
+      const billRes = await client.query(`SELECT * FROM bills WHERE bill_id = $1 FOR UPDATE`, [existingPay.bill_id]);
+      const bill = billRes.rows[0];
+      if (bill) {
+        const paidAgg = await client.query(`
+          SELECT GREATEST(0,
+            COALESCE((SELECT SUM(amount) FROM payments WHERE bill_id = $1 AND status = 'success'), 0) -
+            COALESCE((SELECT SUM(amount) FROM refunds WHERE bill_id = $1), 0)
+          ) as net_paid
+        `, [bill.bill_id]);
+        const netPaid = parseFloat(paidAgg.rows[0]?.net_paid || 0);
+        const billFinal = parseFloat(bill.final_amount || 0);
+        const newDue = Math.max(0, billFinal - netPaid);
+
+        const dueRes = await client.query(`SELECT id FROM due_patients WHERE bill_id = $1 ORDER BY id DESC LIMIT 1`, [bill.bill_id]);
+        if (newDue > 0.01) {
+          if (dueRes.rows.length > 0) {
+            await client.query(`UPDATE due_patients SET due_amount = $1, status = 'pending' WHERE bill_id = $2`, [newDue, bill.bill_id]);
+          } else {
+            await client.query(`
+              INSERT INTO due_patients (patient_id, bill_id, due_amount, status, branch_id)
+              VALUES ($1, $2, $3, 'pending', $4)
+            `, [bill.patient_id, bill.bill_id, newDue, bill.branch_id]);
+          }
+        } else if (dueRes.rows.length > 0) {
+          await client.query(`UPDATE due_patients SET due_amount = 0, status = 'paid' WHERE bill_id = $1`, [bill.bill_id]);
+        }
+
+        if (bill.package_id) {
+          const nextPkgPayStatus = netPaid >= billFinal ? 'paid' : (netPaid > 0 ? 'partially_paid' : 'unpaid');
+          await client.query(`UPDATE packages SET payment_status = $1, updated_at = now() WHERE package_id = $2`, [nextPkgPayStatus, bill.package_id]);
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+    res.locals.auditEntry = {
+      module: 'Super Admin Payment Corrections',
+      action: 'Fix Payment Record',
+      recordId: paymentId,
+      oldValue: existingPay,
+      newValue: updatedPayRes.rows[0]
+    };
+    return res.json(formatResponse(true, updatedPayRes.rows[0], 'Payment record corrected successfully'));
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('superAdminFixPayment error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  } finally {
+    client.release();
   }
 }
 
@@ -4985,6 +5149,8 @@ module.exports = {
   getTodayPayments,
   getDueCollections,
   getPaymentHistory,
+  reportPaymentMistake,
+  superAdminFixPayment,
   createCall,
   getTodayCalls,
   createFollowup,
