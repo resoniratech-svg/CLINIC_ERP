@@ -7,7 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import { addDaysToLocalDate, toLocalDateString } from '../../utils/dateUtils';
 import {
   Stethoscope, Save, CheckCircle, ChevronRight, ChevronLeft, Plus, Trash2,
-  Search, User, Activity, FileText, Pill, ClipboardList, RefreshCw, AlertCircle
+  Search, User, Activity, FileText, Pill, ClipboardList, RefreshCw, AlertCircle, History
 } from 'lucide-react';
 
 const PRESET_FREQUENCIES = [
@@ -79,6 +79,7 @@ export const ConsultationPage = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [prefillingRecent, setPrefillingRecent] = useState(false);
 
   // Form state
   const [form, setForm] = useState({
@@ -210,6 +211,94 @@ export const ConsultationPage = () => {
       setLoading(false);
     }
   }, [consultId]);
+
+  const recentPreviousConsultation = useMemo(() => {
+    const list = overview?.previous_consultations || [];
+    return list.find((pc) => Number(pc.consultation_id) !== Number(consultId)) || null;
+  }, [overview, consultId]);
+
+  const handlePrefillRecentVisit = async () => {
+    if (!recentPreviousConsultation?.consultation_id || prefillingRecent) return;
+    setPrefillingRecent(true);
+    try {
+      const res = await doctorApi.getConsultationDetails(recentPreviousConsultation.consultation_id);
+      if (!res?.success || !res.data) {
+        showToast('Could not load recent visit data', 'error');
+        return;
+      }
+      const prevC = res.data;
+      setForm(prev => ({
+        ...prev,
+        present_illness: prevC.present_illness || '',
+        previous_medical_history: prevC.previous_medical_history || '',
+        previous_treatment_history: prevC.previous_treatment_history || '',
+        surgical_history: prevC.surgical_history || '',
+        family_history: prevC.family_history || '',
+        current_medications: prevC.current_medications || '',
+        other_history: prevC.other_history || '',
+        allergy_status: prevC.allergy_status || 'none',
+        allergies: prevC.allergies || [],
+        height_cm: prevC.height_cm || '',
+        weight_kg: prevC.weight_kg || '',
+        temperature: prevC.temperature || '',
+        pulse_rate: prevC.pulse_rate || '',
+        bp_systolic: prevC.bp_systolic || '',
+        bp_diastolic: prevC.bp_diastolic || '',
+        respiratory_rate: prevC.respiratory_rate || '',
+        spo2: prevC.spo2 || '',
+        chief_complaint: prevC.chief_complaint || '',
+        complaint_duration: prevC.complaint_duration || '',
+        complaint_severity: prevC.complaint_severity || '',
+        complaint_onset: prevC.complaint_onset || '',
+        associated_symptoms: prevC.associated_symptoms || [],
+        symptoms: prevC.symptoms || '',
+        symptom_progression: prevC.symptom_progression || '',
+        general_examination: prevC.general_examination || '',
+        physical_examination: prevC.physical_examination || '',
+        system_examination: prevC.system_examination || '',
+        local_examination: prevC.local_examination || '',
+        other_findings: prevC.other_findings || '',
+        primary_diagnosis_id: prevC.primary_diagnosis_id || '',
+        primary_diagnosis_text: prevC.primary_diagnosis_text || '',
+        secondary_diagnosis_text: prevC.secondary_diagnosis_text || '',
+        diagnosis_description: prevC.diagnosis_description || '',
+        diagnosis_notes: prevC.diagnosis_notes || '',
+        investigations: prevC.investigations || [],
+        doctor_notes: prevC.doctor_notes || '',
+      }));
+
+      if (prevC.prescriptions && prevC.prescriptions.length > 0) {
+        const copiedMeds = prevC.prescriptions.flatMap(p =>
+          (p.medicines || []).map(m => ({
+            medicine_id: m.medicine_id,
+            medicine_name: m.medicine_name,
+            generic_name: m.generic_name,
+            strength: m.strength,
+            dosage: m.dosage || '1 tab',
+            frequency: m.frequency || '1 time/day',
+            route: m.route || 'oral',
+            duration_days: m.duration_days || 1,
+            quantity: m.quantity || 1,
+            timing: m.timing || '',
+            food_instruction: m.food_instruction || '',
+            isCustomFrequency: Boolean(m.frequency && !PRESET_FREQUENCIES.includes(m.frequency)),
+          }))
+        );
+        if (copiedMeds.length > 0) {
+          setPrescriptionMeds(copiedMeds);
+        }
+      }
+
+      const visitDate = prevC.created_at
+        ? new Date(prevC.created_at).toLocaleDateString('en-IN')
+        : 'recent visit';
+      showToast(`Pre-filled from recent visit (${visitDate}). Review & edit before saving.`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to pre-fill recent visit data', 'error');
+    } finally {
+      setPrefillingRecent(false);
+    }
+  };
 
   useEffect(() => { loadConsultation(); }, [loadConsultation]);
 
@@ -470,7 +559,19 @@ export const ConsultationPage = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {recentPreviousConsultation && (
+              <button
+                type="button"
+                onClick={handlePrefillRecentVisit}
+                disabled={prefillingRecent}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                title="Copy clinical history, vitals, examination, diagnosis, and medicines from the patient's most recent visit"
+              >
+                {prefillingRecent ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <History className="w-3.5 h-3.5" />}
+                <span>Pre-fill Recent Visit</span>
+              </button>
+            )}
             <button
               onClick={() => handleSaveDraft(false)}
               disabled={saving}

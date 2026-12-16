@@ -278,6 +278,10 @@ export const MedicineSelector = ({
               {medicines.map((med, idx) => {
                 const isSelected = selectedMedicine?.id === med.id;
                 const isHighlighted = highlightedIndex === idx;
+                const stockQty = Number(med.quantity ?? 0);
+                const reorderLevel = Number(med.reorder_level ?? 10);
+                const isOutOfStock = stockQty <= 0;
+                const isLowStock = stockQty > 0 && stockQty <= reorderLevel;
 
                 return (
                   <div
@@ -331,11 +335,26 @@ export const MedicineSelector = ({
                       </div>
                     </div>
 
-                    {isSelected && (
-                      <div className="shrink-0 text-emerald-600 mr-1">
-                        <Check className="w-4 h-4" />
-                      </div>
-                    )}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isOutOfStock ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 border border-red-200">
+                          No Stock
+                        </span>
+                      ) : isLowStock ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                          Low Stock: {stockQty}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          In Stock: {stockQty}
+                        </span>
+                      )}
+                      {isSelected && (
+                        <div className="shrink-0 text-emerald-600 mr-1">
+                          <Check className="w-4 h-4" />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })}

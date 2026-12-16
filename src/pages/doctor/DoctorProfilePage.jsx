@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { doctorApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { StaffAvatar } from '../../components/common/StaffAvatar';
 import { useToast } from '../../context/ToastContext';
 import { User, Save, RefreshCw, Stethoscope, Shield } from 'lucide-react';
 
@@ -74,9 +75,12 @@ export const DoctorProfilePage = () => {
       {/* Profile Banner */}
       <div className="bg-gradient-to-r from-emerald-700 to-teal-900 rounded-2xl p-6 text-white">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-2xl font-black">
-            {profile.full_name?.charAt(0)}
-          </div>
+          <StaffAvatar
+            photoUrl={profile.photo_url}
+            name={profile.full_name}
+            fallback="D"
+            className="w-16 h-16 text-2xl bg-white/20 text-white border border-white/30"
+          />
           <div>
             <h2 className="text-lg font-black">{profile.full_name}</h2>
             <div className="flex items-center gap-2 text-xs text-emerald-200 mt-1">

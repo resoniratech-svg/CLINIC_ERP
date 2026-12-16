@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { StaffAvatar } from '../../components/common/StaffAvatar';
 import { authApi } from '../../api';
 import {
   User,
@@ -77,9 +78,12 @@ export const ExecutiveProfilePage = () => {
         {/* 2. Staff Profile Card */}
         <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-5">
           <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-lg">
-              {user?.full_name?.charAt(0) || 'E'}
-            </div>
+            <StaffAvatar
+              photoUrl={user?.photo_url}
+              name={user?.full_name}
+              fallback="E"
+              className="w-12 h-12 text-lg bg-indigo-100 text-indigo-700"
+            />
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 {user?.full_name || 'Staff User'}

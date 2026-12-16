@@ -182,11 +182,8 @@ export const ReceptionistSidebar = ({ isMobileOpen, onCloseMobile }) => {
               </button>
               {openSections.enquiries && (
                 <div className="pl-6 pt-1 space-y-0.5">
-                  <NavLink to="/receptionist/enquiries" className={subNavLinkClasses} onClick={onCloseMobile}>
-                    <span>Patient Enquiries</span>
-                  </NavLink>
                   <NavLink to="/receptionist/leads" className={subNavLinkClasses} onClick={onCloseMobile}>
-                    <span>Executive Leads Queue</span>
+                    <span>Leads Queue</span>
                   </NavLink>
                 </div>
               )}

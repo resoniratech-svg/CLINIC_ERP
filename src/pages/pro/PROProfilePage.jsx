@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { StaffAvatar } from '../../components/common/StaffAvatar';
 import {
   User,
   Building,
@@ -235,9 +236,12 @@ export const PROProfilePage = () => {
       {/* Profile Banner */}
       <div className="bg-gradient-to-r from-[#1565C0] via-[#0D47A1] to-[#B71C1C] rounded-2xl p-6 text-white shadow-md">
         <div className="flex items-center gap-5 flex-wrap sm:flex-nowrap">
-          <div className="w-16 h-16 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-2xl font-black shrink-0 shadow-inner">
-            {profile.full_name?.charAt(0)?.toUpperCase() || 'P'}
-          </div>
+          <StaffAvatar
+            photoUrl={profile.photo_url}
+            name={profile.full_name}
+            fallback="P"
+            className="w-16 h-16 text-2xl bg-white/20 text-white border border-white/30 shrink-0 shadow-inner"
+          />
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-xl font-black">{profile.full_name}</h2>

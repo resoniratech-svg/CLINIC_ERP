@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { StaffAvatar } from '../../components/common/StaffAvatar';
 import {
   User,
   Building,
@@ -222,9 +223,12 @@ export const PharmacyProfilePage = () => {
       {/* Main Identity Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs">
         <div className="flex flex-col sm:flex-row items-center gap-5 pb-6 border-b border-slate-100">
-          <div className="w-20 h-20 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-2xl shadow-md">
-            {profile.full_name?.charAt(0) || 'P'}
-          </div>
+          <StaffAvatar
+            photoUrl={profile.photo_url}
+            name={profile.full_name}
+            fallback="P"
+            className="w-20 h-20 text-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-md"
+          />
           <div className="text-center sm:text-left space-y-1">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <h2 className="text-xl font-bold text-slate-800">{profile.full_name}</h2>

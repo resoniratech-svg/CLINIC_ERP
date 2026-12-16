@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { authApi } from '../../api';
 import { useToast } from '../../context/ToastContext';
+import { StaffAvatar } from '../../components/common/StaffAvatar';
 import { User, ShieldCheck, KeyRound, Building, Lock, CheckCircle2 } from 'lucide-react';
 
 export const ReceptionistProfilePage = () => {
@@ -67,8 +68,13 @@ export const ReceptionistProfilePage = () => {
         {/* Left: Profile Summary Card */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-2xs space-y-4 text-xs">
           <div className="text-center space-y-2">
-            <div className="w-16 h-16 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xl mx-auto shadow-md shadow-blue-500/20">
-              {user?.full_name?.charAt(0) || 'R'}
+            <div className="flex justify-center">
+              <StaffAvatar
+                photoUrl={user?.photo_url}
+                name={user?.full_name}
+                fallback="R"
+                className="w-16 h-16 text-xl bg-blue-600 text-white shadow-md shadow-blue-500/20"
+              />
             </div>
             <div>
               <h3 className="font-bold text-sm text-slate-900">{user?.full_name || 'Receptionist Staff'}</h3>

@@ -100,10 +100,9 @@ export const ReceptionistDashboard = () => {
         <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
           Fast Operational Quick Actions
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
           {[
             { label: '+ Registration', path: '/receptionist/patients/register', icon: UserPlus, color: 'text-blue-600 bg-blue-50 border-blue-200' },
-            { label: '+ New Enquiry', path: '/receptionist/enquiries', icon: HelpCircle, color: 'text-sky-600 bg-sky-50 border-sky-200' },
             { label: '+ Emp Referral', path: '/receptionist/referrals/employee', icon: Users, color: 'text-purple-600 bg-purple-50 border-purple-200' },
             { label: '+ Pt Referral', path: '/receptionist/referrals/patient', icon: HeartHandshake, color: 'text-indigo-600 bg-indigo-50 border-indigo-200' },
             { label: '🔍 Search Pt', path: '/receptionist/patients', icon: Search, color: 'text-slate-700 bg-slate-50 border-slate-200' },
@@ -192,28 +191,13 @@ export const ReceptionistDashboard = () => {
             <span className="text-[11px] text-emerald-700 font-semibold">Collected at front desk</span>
           </Link>
 
-          {/* Enquiries */}
-          <Link
-            to="/receptionist/enquiries"
-            className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-1 hover:shadow-md hover:border-sky-300 hover:scale-[1.01] transition-all cursor-pointer block group"
-          >
-            <div className="flex items-center justify-between text-slate-400 group-hover:text-sky-600 transition-colors">
-              <span className="text-[11px] font-bold uppercase tracking-wider">Enquiries Today</span>
-              <HelpCircle className="w-4 h-4 text-sky-600" />
-            </div>
-            <div className="text-3xl font-black text-slate-900 font-mono">
-              {data?.enquiries_today || 0}
-            </div>
-            <span className="text-[11px] text-slate-500">Walk-ins &amp; phone calls</span>
-          </Link>
-
           {/* Pending Leads */}
           <Link
             to="/receptionist/leads"
             className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-1 hover:shadow-md hover:border-purple-300 hover:scale-[1.01] transition-all cursor-pointer block group"
           >
             <div className="flex items-center justify-between text-slate-400 group-hover:text-purple-600 transition-colors">
-              <span className="text-[11px] font-bold uppercase tracking-wider">Executive Leads</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider">Leads Queue</span>
               <Users className="w-4 h-4 text-purple-600" />
             </div>
             <div className="text-3xl font-black text-slate-900 font-mono">

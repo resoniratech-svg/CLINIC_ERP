@@ -172,6 +172,9 @@ export const PaymentReceiptTemplate = ({
         ]
       : [];
 
+  const hasDiscount =
+    safeDiscount > 0 || lineItems.some((row) => Number(row.discount || 0) > 0);
+
   return (
     <div
       className="wecare-receipt-sheet bg-white text-slate-900 mx-auto w-full max-w-[780px] p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs print:shadow-none print:border-none print:rounded-none print:p-0 print:max-w-none"
@@ -271,7 +274,9 @@ export const PaymentReceiptTemplate = ({
               <th className="py-2.5 px-3.5">Charge Category</th>
               <th className="py-2.5 px-3.5">Description</th>
               <th className="py-2.5 px-3.5 text-right">Standard Fee</th>
-              <th className="py-2.5 px-3.5 text-right">Discount</th>
+              {hasDiscount && (
+                <th className="py-2.5 px-3.5 text-right">Discount</th>
+              )}
               <th className="py-2.5 px-3.5 text-right">Net Payable</th>
             </tr>
           </thead>
@@ -288,9 +293,11 @@ export const PaymentReceiptTemplate = ({
                 <td className="py-3 px-3.5 text-right font-mono text-slate-700">
                   {formatReceiptCurrency(row.standardFee)}
                 </td>
-                <td className="py-3 px-3.5 text-right font-mono text-red-600 font-semibold">
-                  {row.discount > 0 ? `-${formatReceiptCurrency(row.discount)}` : '—'}
-                </td>
+                {hasDiscount && (
+                  <td className="py-3 px-3.5 text-right font-mono text-red-600 font-semibold">
+                    {row.discount > 0 ? `-${formatReceiptCurrency(row.discount)}` : '—'}
+                  </td>
+                )}
                 <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-900">
                   {formatReceiptCurrency(row.netPayable)}
                 </td>

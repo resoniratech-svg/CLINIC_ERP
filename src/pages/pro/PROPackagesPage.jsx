@@ -19,7 +19,8 @@ import {
   Trash2,
   Eye,
   Receipt,
-  MessageSquareWarning
+  MessageSquareWarning,
+  Pencil
 } from 'lucide-react';
 import { proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
@@ -172,6 +173,185 @@ export const PROPackagesPage = () => {
       }
     }
   }, [urlPatientId]);
+
+  // Edit Package Modal State (especially when Doctor updates consultation/Rx)
+  const [editingPkg, setEditingPkg] = useState(null);
+  const [editForm, setEditForm] = useState({ package_name: '', remarks: '', super_admin_note: '' });
+  const [editMedicines, setEditMedicines] = useState([]);
+  const [editMedToAdd, setEditMedToAdd] = useState(null);
+  const [editDoctorRx, setEditDoctorRx] = useState({ loading: false, currentVisit: null, previousVisits: [] });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [rxNotePromptPkg, setRxNotePromptPkg] = useState(null);
+
+  const openEditPackageModal = async (pkg) => {
+    setEditingPkg(pkg);
+    setEditForm({
+      package_name: pkg.package_name || '',
+      remarks: pkg.remarks || '',
+      super_admin_note: '',
+    });
+    const currentMeds = Array.isArray(pkg.prescription_medicines)
+      ? pkg.prescription_medicines.map((m) => ({
+          medicine_id: m.medicine_id,
+          medicine_name: m.medicine_name,
+          generic_name: m.generic_name,
+          strength: m.strength,
+          dosage: m.dosage || '1 tab',
+          frequency: m.frequency || '1 time/day',
+          duration_days: m.duration_days || 1,
+          quantity: m.quantity || 1,
+          route: m.route || 'oral',
+          dispense_status: m.dispense_status || 'pending',
+        }))
+      : [];
+    setEditMedicines(currentMeds);
+    setEditMedToAdd(null);
+
+    if (!pkg.patient_id) return;
+    setEditDoctorRx({ loading: true, currentVisit: null, previousVisits: [] });
+    try {
+      const res = await proApi.getPatientOverview(pkg.patient_id);
+      if (res.success && res.data) {
+        setEditDoctorRx({
+          loading: false,
+          currentVisit: res.data.current_visit?.prescription || null,
+          previousVisits: res.data.history?.prescriptions || [],
+        });
+      } else {
+        setEditDoctorRx({ loading: false, currentVisit: null, previousVisits: [] });
+      }
+    } catch {
+      setEditDoctorRx({ loading: false, currentVisit: null, previousVisits: [] });
+    }
+  };
+
+  const handleEditAttachDoctorMedicine = (docItem) => {
+    const medId = docItem.medicine_id;
+    const existing = editMedicines.find((m) => m.medicine_id === medId);
+    if (existing && ['dispensed', 'partially_dispensed'].includes(existing.dispense_status)) {
+      showToast(`${docItem.medicine_name} is already dispensed and cannot be modified`, 'warning');
+      return;
+    }
+    const mapped = {
+      medicine_id: docItem.medicine_id,
+      medicine_name: docItem.medicine_name,
+      generic_name: docItem.generic_name || '',
+      strength: docItem.strength || '',
+      dosage: docItem.dosage || '1 tab',
+      frequency: docItem.frequency || '1 time/day',
+      duration_days: docItem.duration_days || 1,
+      quantity: docItem.quantity || 1,
+      route: docItem.route || 'oral',
+      dispense_status: 'pending',
+    };
+    setEditMedicines((prev) => {
+      if (prev.some((m) => m.medicine_id === medId)) {
+        return prev.map((m) => (m.medicine_id === medId ? mapped : m));
+      }
+      return [...prev, mapped];
+    });
+  };
+
+  const handleEditAttachAllDoctorMeds = (items) => {
+    if (!Array.isArray(items) || items.length === 0) return;
+    setEditMedicines((prev) => {
+      let next = [...prev];
+      for (const docItem of items) {
+        const medId = docItem.medicine_id;
+        const existing = next.find((m) => m.medicine_id === medId);
+        if (existing && ['dispensed', 'partially_dispensed'].includes(existing.dispense_status)) {
+          continue;
+        }
+        const mapped = {
+          medicine_id: docItem.medicine_id,
+          medicine_name: docItem.medicine_name,
+          generic_name: docItem.generic_name || '',
+          strength: docItem.strength || '',
+          dosage: docItem.dosage || '1 tab',
+          frequency: docItem.frequency || '1 time/day',
+          duration_days: docItem.duration_days || 1,
+          quantity: docItem.quantity || 1,
+          route: docItem.route || 'oral',
+          dispense_status: 'pending',
+        };
+        if (existing) {
+          next = next.map((m) => (m.medicine_id === medId ? mapped : m));
+        } else {
+          next.push(mapped);
+        }
+      }
+      return next;
+    });
+    showToast('Doctor prescribed medicines attached to package', 'success');
+  };
+
+  const handleEditAddSelectedMedicine = () => {
+    if (!editMedToAdd) return;
+    if (editMedicines.some((m) => m.medicine_id === editMedToAdd.id)) {
+      showToast('This medicine is already in the package list', 'error');
+      return;
+    }
+    setEditMedicines((prev) => [
+      ...prev,
+      {
+        medicine_id: editMedToAdd.id,
+        medicine_name: editMedToAdd.medicine_name,
+        generic_name: editMedToAdd.generic_name || '',
+        strength: editMedToAdd.strength || '',
+        dosage: '1 tab',
+        frequency: '1 time/day',
+        duration_days: 1,
+        quantity: 1,
+        route: 'oral',
+        dispense_status: 'pending',
+      },
+    ]);
+    setEditMedToAdd(null);
+  };
+
+  const handleEditSave = async (e) => {
+    e.preventDefault();
+    if (!editingPkg) return;
+    if (!editForm.package_name.trim()) {
+      showToast('Package name is required', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const trimmedAdminNote = editForm.super_admin_note.trim();
+      const res = await proApi.updatePackage(editingPkg.package_id, {
+        package_name: editForm.package_name.trim(),
+        remarks: editForm.remarks,
+        super_admin_note: trimmedAdminNote || undefined,
+        prescription_items: editMedicines.map((m) => ({
+          medicine_id: m.medicine_id,
+          dosage: m.dosage,
+          frequency: m.frequency,
+          duration_days: parseInt(m.duration_days, 10) || 1,
+          quantity: parseInt(m.quantity, 10) || 1,
+          route: m.route || 'oral',
+        })),
+      });
+      if (res.success) {
+        showToast(
+          trimmedAdminNote
+            ? 'Package updated and note sent to Super Admin'
+            : 'Package updated successfully',
+          'success'
+        );
+        const savedPkgContext = editingPkg;
+        setEditingPkg(null);
+        fetchPackages();
+        if (!trimmedAdminNote && (res.data?.pro_rx_note_pending || savedPkgContext.doctor_rx_updated)) {
+          setRxNotePromptPkg(savedPkgContext);
+        }
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Failed to update package', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   // Load patients from backend API
   const loadPatients = useCallback(async (query = '') => {
@@ -661,6 +841,29 @@ export const PROPackagesPage = () => {
                         }`}>
                           {pkg.status}
                         </span>
+                        {pkg.doctor_rx_updated && (
+                          <span
+                            title="Doctor updated this patient's consultation/prescription — click Edit to review"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200"
+                          >
+                            <Pill className="w-2.5 h-2.5" />
+                            <span>Doctor Updated Rx</span>
+                          </span>
+                        )}
+                        {pkg.pro_rx_note_pending && pkg.correction_status !== 'open' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMistakeModalPkg(pkg);
+                              setMistakeNoteText(pkg.correction_note || '');
+                            }}
+                            title="Prescription updated — click to keep a note for Super Admin if the package amount changed"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 cursor-pointer transition"
+                          >
+                            <MessageSquareWarning className="w-2.5 h-2.5" />
+                            <span>Rx Updated — Note Super Admin</span>
+                          </button>
+                        )}
                         {pkg.correction_status === 'open' && (
                           <span
                             title={pkg.correction_note || 'Mistake reported to Super Admin'}
@@ -707,6 +910,20 @@ export const PROPackagesPage = () => {
                             <span>View Invoice</span>
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => openEditPackageModal(pkg)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            pkg.doctor_rx_updated
+                              ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs'
+                              : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200'
+                          }`}
+                          title="Edit Package & Medicines"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
 
                         <button
                           type="button"
@@ -1725,6 +1942,348 @@ export const PROPackagesPage = () => {
                 className="px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {submittingMistake ? 'Sending...' : 'Send Note to Super Admin'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Package Modal */}
+      {editingPkg && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Pencil className="w-4 h-4 text-indigo-600" />
+                  <span>Edit Package #{editingPkg.package_id}</span>
+                  {editingPkg.doctor_rx_updated && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                      Doctor Updated Rx
+                    </span>
+                  )}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Patient: <span className="font-bold text-slate-700">{editingPkg.patient_name}</span> • Update package name, remarks, or prescription medicines
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPkg(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleEditSave} className="p-5 overflow-y-auto space-y-4 text-sm flex-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Package Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.package_name}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, package_name: e.target.value }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Remarks</label>
+                  <input
+                    type="text"
+                    value={editForm.remarks}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, remarks: e.target.value }))}
+                    placeholder="Optional notes..."
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+
+              {/* Doctor's Prescribed Medicines (Present & Previous Visits) */}
+              <div className="p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-indigo-900 flex items-center gap-1.5">
+                    <Pill className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Doctor&apos;s Prescribed Medicines (Present &amp; Previous Visits)</span>
+                  </span>
+                  {editDoctorRx.loading && <span className="text-[11px] text-indigo-600 font-semibold">Loading...</span>}
+                </div>
+
+                {!editDoctorRx.loading && !editDoctorRx.currentVisit && editDoctorRx.previousVisits.length === 0 && (
+                  <p className="text-xs text-slate-500">No doctor prescriptions found for this patient.</p>
+                )}
+
+                {editDoctorRx.currentVisit?.items?.length > 0 && (
+                  <div className="bg-white rounded-lg border border-indigo-100 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-emerald-700 uppercase">Latest / Present Consultation Rx</span>
+                      <button
+                        type="button"
+                        onClick={() => handleEditAttachAllDoctorMeds(editDoctorRx.currentVisit.items)}
+                        className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                      >
+                        Attach All
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {editDoctorRx.currentVisit.items.map((item, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleEditAttachDoctorMedicine(item)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>{item.medicine_name} ({item.quantity || 1} qty • {item.duration_days || 1}d)</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {editDoctorRx.previousVisits.length > 0 && (
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {editDoctorRx.previousVisits.slice(0, 3).map((visit, vIdx) => (
+                      visit.items?.length > 0 && (
+                        <div key={vIdx} className="bg-white rounded-lg border border-slate-200 p-2 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold text-slate-500">
+                              Visit #{visit.prescription_id || vIdx + 1} {visit.created_at ? `• ${new Date(visit.created_at).toLocaleDateString()}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleEditAttachAllDoctorMeds(visit.items)}
+                              className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
+                            >
+                              Attach All
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {visit.items.map((item, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => handleEditAttachDoctorMedicine(item)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-800 border border-slate-200 text-[10px] font-semibold cursor-pointer"
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                                <span>{item.medicine_name} ({item.quantity || 1} • {item.duration_days || 1}d)</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Add Medicine from Catalog */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase">Add Medicine Manually</label>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <MedicineSelector
+                      onSelect={(med) => setEditMedToAdd(med)}
+                      selectedMedicine={editMedToAdd}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleEditAddSelectedMedicine}
+                    disabled={!editMedToAdd}
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    + Add
+                  </button>
+                </div>
+              </div>
+
+              {/* Package Medicines List */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-600 uppercase">
+                    Package Prescription Medicines ({editMedicines.length})
+                  </span>
+                </div>
+                {editMedicines.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                    No medicines attached to this package. Use Doctor&apos;s Prescribed Medicines above or Add Medicine Manually.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {editMedicines.map((med, idx) => {
+                      const isLocked = ['dispensed', 'partially_dispensed'].includes(med.dispense_status);
+                      return (
+                        <div
+                          key={med.medicine_id || idx}
+                          className={`p-3 rounded-xl border ${isLocked ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200'} space-y-2`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="font-bold text-xs text-slate-800">{med.medicine_name}</span>
+                              {med.strength && <span className="ml-1.5 text-[11px] text-slate-500">({med.strength})</span>}
+                              {isLocked && (
+                                <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  {med.dispense_status} (Locked)
+                                </span>
+                              )}
+                            </div>
+                            {!isLocked && (
+                              <button
+                                type="button"
+                                onClick={() => setEditMedicines((prev) => prev.filter((_, i) => i !== idx))}
+                                className="p-1 text-red-500 hover:bg-red-50 rounded cursor-pointer"
+                                title="Remove medicine"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500">Dosage</label>
+                              <input
+                                type="text"
+                                disabled={isLocked}
+                                value={med.dosage}
+                                onChange={(e) => setEditMedicines((prev) => prev.map((m, i) => (i === idx ? { ...m, dosage: e.target.value } : m)))}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white disabled:bg-slate-100"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500">Frequency</label>
+                              <input
+                                type="text"
+                                disabled={isLocked}
+                                value={med.frequency}
+                                onChange={(e) => setEditMedicines((prev) => prev.map((m, i) => (i === idx ? { ...m, frequency: e.target.value } : m)))}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white disabled:bg-slate-100"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500">Duration (Days)</label>
+                              <input
+                                type="number"
+                                min="1"
+                                disabled={isLocked}
+                                value={med.duration_days}
+                                onChange={(e) => setEditMedicines((prev) => prev.map((m, i) => (i === idx ? { ...m, duration_days: e.target.value } : m)))}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white disabled:bg-slate-100"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500">Quantity</label>
+                              <input
+                                type="number"
+                                min="1"
+                                disabled={isLocked}
+                                value={med.quantity}
+                                onChange={(e) => setEditMedicines((prev) => prev.map((m, i) => (i === idx ? { ...m, quantity: e.target.value } : m)))}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white disabled:bg-slate-100"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Optional Note to Super Admin (only when package amount needs adjustment) */}
+              <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5">
+                <label className="block text-[11px] font-bold text-amber-900 uppercase flex items-center gap-1.5">
+                  <MessageSquareWarning className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Note for Super Admin (Optional — fill if package amount needs update)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={editForm.super_admin_note}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, super_admin_note: e.target.value }))}
+                  placeholder="Leave blank if no amount change is needed. Otherwise explain what changed (e.g. Doctor updated medicines, please update package amount to ₹12,000)..."
+                  className="w-full px-3 py-2 border border-amber-200 bg-white rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingPkg(null)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {savingEdit ? 'Saving...' : 'Save Package Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Edit Intimation Prompt: Keep a Note for Super Admin? */}
+      {rxNotePromptPkg && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-amber-200 max-w-md w-full overflow-hidden">
+            <div className="p-4 border-b border-amber-100 bg-amber-50/80 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-amber-900 flex items-center gap-2">
+                <MessageSquareWarning className="w-4 h-4 text-amber-600" />
+                <span>Keep a Note for Super Admin?</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRxNotePromptPkg(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-600">
+              <p>
+                You updated the prescription medicines for{' '}
+                <span className="font-bold text-slate-900">{rxNotePromptPkg.patient_name}</span>{' '}
+                (Package <span className="font-mono font-bold">#{rxNotePromptPkg.package_id}</span>).
+              </p>
+              <p className="text-slate-700 font-medium">
+                If the package or payment amount needs to be updated by Super Admin, keep a note for Super Admin now.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetId = rxNotePromptPkg.package_id;
+                  setRxNotePromptPkg(null);
+                  try {
+                    await proApi.dismissPackageRxNote(targetId);
+                    fetchPackages();
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="px-3.5 py-2 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl cursor-pointer"
+              >
+                No Amount Change
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetPkg = rxNotePromptPkg;
+                  setRxNotePromptPkg(null);
+                  setMistakeModalPkg(targetPkg);
+                  setMistakeNoteText(targetPkg.correction_note || '');
+                }}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5"
+              >
+                <MessageSquareWarning className="w-3.5 h-3.5" />
+                <span>Keep Note for Super Admin</span>
               </button>
             </div>
           </div>

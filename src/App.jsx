@@ -209,12 +209,8 @@ export default function App() {
               </PermissionGate>
             } />
 
-            {/* Enquiries & Leads — permission: enquiry */}
-            <Route path="enquiries" element={
-              <PermissionGate permission="enquiry">
-                <EnquiriesPage />
-              </PermissionGate>
-            } />
+            {/* Enquiries & Leads — Patient Enquiries hidden; redirect to Leads Queue */}
+            <Route path="enquiries" element={<Navigate to="/receptionist/leads" replace />} />
             <Route path="leads" element={
               <PermissionGate permission="enquiry">
                 <ExecutiveLeadsQueuePage />

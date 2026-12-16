@@ -1149,6 +1149,14 @@ export const PROPaymentsPage = () => {
                             </span>
                           )}
                           <div className="flex items-center gap-1.5 flex-wrap">
+                            {p.doctor_rx_updated && (
+                              <span
+                                title="Doctor updated this patient's prescription — add a note for Super Admin if the payment/bill amount needs to be updated"
+                                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200"
+                              >
+                                Doctor Updated Rx
+                              </span>
+                            )}
                             {p.correction_status === 'open' && (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                 Pending Fix
@@ -1169,11 +1177,13 @@ export const PROPaymentsPage = () => {
                                 setMistakeNoteText(p.correction_note || '');
                               }}
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
-                                p.correction_status === 'open'
-                                  ? 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
-                                  : 'bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200'
+                                p.doctor_rx_updated
+                                  ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-2xs'
+                                  : p.correction_status === 'open'
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
+                                    : 'bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200'
                               }`}
-                              title="Add mistake note for Super Admin"
+                              title="Add note for Super Admin"
                             >
                               <MessageSquareWarning className="w-3 h-3" />
                               <span>{p.correction_note ? 'Edit Note' : '+ Note'}</span>

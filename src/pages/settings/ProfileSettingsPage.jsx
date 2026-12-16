@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { authApi, settingsApi } from '../../api';
 import { useToast } from '../../context/ToastContext';
+import { StaffAvatar } from '../../components/common/StaffAvatar';
 import { User, ShieldCheck, KeyRound, Building, Lock, CheckCircle2, Loader2, Edit3, X, Save, Phone, MapPin, Briefcase } from 'lucide-react';
 
 export const ProfileSettingsPage = () => {
@@ -302,10 +303,13 @@ export const ProfileSettingsPage = () => {
             /* VIEW MODE */
             <>
               <div className="text-center space-y-2.5">
-                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-600 to-red-600 p-0.5 mx-auto shadow-md shadow-blue-500/10">
-                  <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center text-blue-800 font-black text-2xl">
-                    {displayUser?.full_name ? displayUser.full_name.charAt(0).toUpperCase() : 'A'}
-                  </div>
+                <div className="flex justify-center">
+                  <StaffAvatar
+                    photoUrl={displayUser?.photo_url}
+                    name={displayUser?.full_name}
+                    fallback="A"
+                    className="w-20 h-20 text-2xl bg-blue-50 text-blue-800 border-2 border-blue-200 shadow-md"
+                  />
                 </div>
 
                 <div>

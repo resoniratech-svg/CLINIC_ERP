@@ -49,6 +49,7 @@ export const PharmacyInventoryHubPage = () => {
     medicine_name: '',
     strength: '',
     quantity: '',
+    expiry_date: '',
   });
   const [nextSerial, setNextSerial] = useState('');
   const [loadingSerial, setLoadingSerial] = useState(false);
@@ -203,6 +204,7 @@ export const PharmacyInventoryHubPage = () => {
         medicine_name: med.medicine_name || '',
         strength: med.strength || '',
         quantity: med.quantity !== null && med.quantity !== undefined ? med.quantity : '',
+        expiry_date: med.expiry_date ? String(med.expiry_date).slice(0, 10) : '',
         serial_number: med.serial_number || `MED-${String(med.id).padStart(5, '0')}`,
       });
       setIsMedModalOpen(true);
@@ -212,6 +214,7 @@ export const PharmacyInventoryHubPage = () => {
         medicine_name: '',
         strength: '',
         quantity: '',
+        expiry_date: '',
       });
       setNextSerial('Loading...');
       setLoadingSerial(true);
@@ -241,6 +244,10 @@ export const PharmacyInventoryHubPage = () => {
       showToast('Quantity cannot be negative', 'warning');
       return;
     }
+    if (!editingMed && medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0 && !medFormData.expiry_date) {
+      showToast('Expiry Date is required when adding stock quantity', 'warning');
+      return;
+    }
 
     const trimmedStrength = medFormData.strength.trim();
     setSavingMed(true);
@@ -264,6 +271,7 @@ export const PharmacyInventoryHubPage = () => {
           medicine_name: medFormData.medicine_name.trim(),
           strength: trimmedStrength || null,
           quantity: medFormData.quantity !== '' ? parseInt(medFormData.quantity, 10) : undefined,
+          expiry_date: medFormData.expiry_date || undefined,
         });
         if (res.success) {
           showToast(res.message || `Medicine added to formulary: ${res.data?.serial_number || res.data?.medicine_name}`, 'success');
@@ -272,6 +280,7 @@ export const PharmacyInventoryHubPage = () => {
             medicine_name: '',
             strength: '',
             quantity: '',
+            expiry_date: '',
           });
           fetchData();
         } else {
@@ -659,6 +668,7 @@ export const PharmacyInventoryHubPage = () => {
                       <th className="py-3.5 px-4">Medicine Name</th>
                       <th className="py-3.5 px-4">Potency / Strength</th>
                       <th className="py-3.5 px-4">Quantity</th>
+                      <th className="py-3.5 px-4">Expiry Date</th>
                       <th className="py-3.5 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -681,6 +691,15 @@ export const PharmacyInventoryHubPage = () => {
                             <span>{m.quantity}</span>
                           ) : (
                             <span className="text-slate-400 font-normal">—</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-slate-700">
+                          {m.expiry_date ? (
+                            <span className={new Date(m.expiry_date) < new Date() ? 'text-red-600 font-bold' : 'font-semibold'}>
+                              {new Date(m.expiry_date).toLocaleDateString()}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right">
@@ -1752,6 +1771,21 @@ export const PharmacyInventoryHubPage = () => {
               className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
+
+          {!editingMed && (
+            <div>
+              <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
+                Expiry Date {medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0 ? '*' : '(Required if adding quantity)'}
+              </label>
+              <input
+                type="date"
+                required={medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0}
+                value={medFormData.expiry_date || ''}
+                onChange={(e) => setMedFormData({ ...medFormData, expiry_date: e.target.value })}
+                className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
