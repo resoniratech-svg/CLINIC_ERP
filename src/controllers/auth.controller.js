@@ -234,6 +234,8 @@ async function login(req, res) {
         branch_name: user.branch_name || null,
         branch_code: user.branch_code || null,
         department: user.department || null,
+        photo_url: user.profile_photo || null,
+        profile_photo: user.profile_photo || null,
         must_change_password: mustChange,
         requires_password_change: mustChange,
         ...(userPermissions && { permissions: userPermissions })

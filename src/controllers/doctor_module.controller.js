@@ -17,6 +17,39 @@ async function resolveDoctorId(userId) {
   return null;
 }
 
+let packageRxFlagColsEnsured = false;
+async function ensurePackageRxFlagColumns(client = db) {
+  if (packageRxFlagColsEnsured) return;
+  await client.query(`
+    ALTER TABLE packages
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated BOOLEAN DEFAULT false,
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated_at TIMESTAMP
+  `);
+  await client.query(`
+    ALTER TABLE payments
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated BOOLEAN DEFAULT false,
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated_at TIMESTAMP
+  `);
+  packageRxFlagColsEnsured = true;
+}
+
+async function markActivePackagesDoctorRxUpdated(client, patientId) {
+  if (!patientId) return;
+  await ensurePackageRxFlagColumns(client);
+  await client.query(
+    `UPDATE packages
+     SET doctor_rx_updated = true, doctor_rx_updated_at = now()
+     WHERE patient_id = $1 AND status IN ('active', 'pending')`,
+    [patientId]
+  );
+  await client.query(
+    `UPDATE payments
+     SET doctor_rx_updated = true, doctor_rx_updated_at = now()
+     WHERE patient_id = $1 AND status = 'success'`,
+    [patientId]
+  );
+}
+
 // 1. Dashboard
 async function getDashboard(req, res) {
   try {
@@ -620,6 +653,10 @@ async function updateConsultation(req, res) {
       consultId
     ]);
 
+    if (updateRes.rows[0]?.patient_id) {
+      await markActivePackagesDoctorRxUpdated(db, updateRes.rows[0].patient_id);
+    }
+
     res.locals.auditEntry = { module: 'Doctor Consultation', action: 'Update Clinical Data', recordId: consultId, newValue: updateRes.rows[0] };
     return res.json(formatResponse(true, updateRes.rows[0], 'Consultation clinical data updated successfully'));
 
@@ -694,7 +731,9 @@ async function createPrescription(req, res) {
     // Handle explicit clearing of all medicines when doctor removes every item
     if (medicines.length === 0 && allow_empty) {
       if (existingRxRes.rows.length === 0) {
-        await client.query('COMMIT');
+        await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
+
+    await client.query('COMMIT');
         return res.json(formatResponse(true, { prescription: null, items: [] }, 'No prescription to clear'));
       }
 
@@ -724,7 +763,9 @@ async function createPrescription(req, res) {
 
       await client.query(`DELETE FROM prescription_items WHERE prescription_id = ANY($1::int[])`, [rxIds]);
       await client.query(`DELETE FROM prescriptions WHERE id = ANY($1::int[])`, [rxIds]);
-      await client.query('COMMIT');
+      await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
+
+    await client.query('COMMIT');
 
       res.locals.auditEntry = { module: 'Doctor Prescription', action: 'Clear Prescription', recordId: rxIds[0], newValue: { consultation_id: consult.consultation_id, items: [] } };
       return res.json(formatResponse(true, { prescription: null, items: [] }, 'Prescription cleared successfully'));
@@ -915,6 +956,8 @@ async function createPrescription(req, res) {
         }
       }
     }
+
+    await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
 
     await client.query('COMMIT');
 
@@ -1533,6 +1576,7 @@ async function completeConsultation(req, res) {
           VALUES ($1, $2, $3, $4, $5, $6, $7)
         `, [rxId, medId, item.dosage || '1 tab', item.frequency || '1/day', item.route || 'oral', days, qty]);
       }
+      await markActivePackagesDoctorRxUpdated(db, consult.patient_id);
     }
 
     // Transition consultation status to completed
@@ -1791,7 +1835,7 @@ async function getProfile(req, res) {
   try {
     const userId = req.user.user_id;
     const docRes = await db.query(`
-      SELECT u.user_id, u.employee_id, u.full_name, u.mobile_number, u.email, u.gender, u.date_of_joining, u.department,
+      SELECT u.user_id, u.employee_id, u.full_name, u.mobile_number, u.email, u.gender, u.date_of_joining, u.department, u.profile_photo as photo_url, u.profile_photo,
              d.doctor_id, d.qualification, d.specialization, d.medical_registration_number,
              d.status as doctor_status, d.branch_id
       FROM users u
@@ -2030,6 +2074,8 @@ async function doctorPrescriptionModificationDecision(req, res) {
       RETURNING *
     `, [decision, userId, modId]);
 
+    await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
+
     await client.query('COMMIT');
     res.locals.auditEntry = { module: 'Doctor Prescription', action: 'Prescription Modification Decision', recordId: modId, newValue: updatedMod.rows[0] };
     return res.json(formatResponse(true, updatedMod.rows[0], `Prescription modification ${decision} successfully`));
@@ -2083,6 +2129,8 @@ async function respondToClarification(req, res) {
         WHERE id = $5
       `, [dosage || null, quantity || null, frequency || null, instructions || null, clarification.prescription_item_id]);
     }
+
+    await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
 
     await client.query('COMMIT');
     res.locals.auditEntry = { module: 'Doctor Clarification', action: 'Respond to Clarification', recordId: clarificationId, newValue: updatedRes.rows[0] };
@@ -2418,6 +2466,8 @@ async function updatePatient(req, res) {
       userBranchId
     ]);
 
+    await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
+
     await client.query('COMMIT');
     return res.json(formatResponse(true, updatedPatient, 'Patient details updated successfully'));
   } catch (err) {
@@ -2580,6 +2630,8 @@ async function reassignOrRescheduleAppointment(req, res, isReassign = false) {
       reason || (doctorChanged ? `Doctor reassigned from ${appt.doctor_id} to ${targetDoctorId}` : 'Appointment rescheduled'),
       userBranchId
     ]);
+
+    await markActivePackagesDoctorRxUpdated(client, consult.patient_id);
 
     await client.query('COMMIT');
 

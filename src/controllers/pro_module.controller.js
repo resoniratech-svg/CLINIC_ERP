@@ -1472,7 +1472,10 @@ async function ensurePackageCorrectionColumns(client = db) {
       ADD COLUMN IF NOT EXISTS correction_noted_at TIMESTAMP,
       ADD COLUMN IF NOT EXISTS correction_resolved_by INTEGER,
       ADD COLUMN IF NOT EXISTS correction_resolved_at TIMESTAMP,
-      ADD COLUMN IF NOT EXISTS correction_resolution_note TEXT
+      ADD COLUMN IF NOT EXISTS correction_resolution_note TEXT,
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated BOOLEAN DEFAULT false,
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS pro_rx_note_pending BOOLEAN DEFAULT false
   `);
   packageCorrectionColsEnsured = true;
 }
@@ -1629,6 +1632,231 @@ async function getPackages(req, res) {
   }
 }
 
+async function updatePackage(req, res) {
+  const client = await db.pool.connect();
+  try {
+    const packageId = parseInt(req.params.id, 10);
+    if (!packageId || isNaN(packageId)) {
+      client.release();
+      return res.status(400).json(formatResponse(false, null, 'Valid package ID is required'));
+    }
+
+    const { package_name, remarks, prescription_items, super_admin_note } = req.body;
+
+    // Validate prescription_items if provided
+    const validatedItems = [];
+    if (Array.isArray(prescription_items)) {
+      const seenMedIds = new Set();
+      for (let i = 0; i < prescription_items.length; i++) {
+        const item = prescription_items[i];
+        const medId = parseInt(item.medicine_id, 10);
+        if (!medId || isNaN(medId)) {
+          client.release();
+          return res.status(400).json(formatResponse(false, null, `Invalid medicine_id at item #${i + 1}`));
+        }
+        if (seenMedIds.has(medId)) {
+          client.release();
+          return res.status(400).json(formatResponse(false, null, `Duplicate medicine (ID ${medId}) detected in prescription items`));
+        }
+        seenMedIds.add(medId);
+
+        const dur = parseInt(item.duration_days || 30, 10);
+        if (isNaN(dur) || dur <= 0) {
+          client.release();
+          return res.status(400).json(formatResponse(false, null, `Duration for medicine #${i + 1} must be a positive number of days`));
+        }
+
+        const qty = parseInt(item.quantity, 10);
+        if (isNaN(qty) || qty <= 0) {
+          client.release();
+          return res.status(400).json(formatResponse(false, null, `Quantity for medicine #${i + 1} must be a positive number`));
+        }
+
+        validatedItems.push({
+          medicine_id: medId,
+          dosage: String(item.dosage || '1 tab').trim() || '1 tab',
+          frequency: String(item.frequency || '1 time/day').trim() || '1 time/day',
+          duration_days: dur,
+          quantity: qty,
+          route: String(item.route || 'oral').trim() || 'oral'
+        });
+      }
+
+      if (validatedItems.length > 0) {
+        const medIds = validatedItems.map(it => it.medicine_id);
+        const existingMedsRes = await db.query(
+          `SELECT id FROM medicine_master WHERE id = ANY($1::int[])`,
+          [medIds]
+        );
+        if (existingMedsRes.rows.length !== medIds.length) {
+          const foundIds = new Set(existingMedsRes.rows.map(m => m.id));
+          const missing = medIds.filter(id => !foundIds.has(id));
+          client.release();
+          return res.status(400).json(formatResponse(false, null, `One or more medicines do not exist in catalog: [${missing.join(', ')}]`));
+        }
+      }
+    }
+
+    await client.query('BEGIN');
+    await ensurePackageCorrectionColumns(client);
+
+    const existingRes = await client.query(`SELECT * FROM packages WHERE package_id = $1`, [packageId]);
+    if (existingRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      client.release();
+      return res.status(404).json(formatResponse(false, null, 'Package not found'));
+    }
+    const existingPkg = existingRes.rows[0];
+
+    const hasName = typeof package_name === 'string' && package_name.trim().length > 0;
+    const hasRemarks = remarks !== undefined;
+    const trimmedSuperAdminNote = typeof super_admin_note === 'string' ? super_admin_note.trim() : '';
+    const hasSuperAdminNote = trimmedSuperAdminNote.length > 0;
+    const shouldPromptRxNote = !hasSuperAdminNote && (Boolean(existingPkg.doctor_rx_updated) || Array.isArray(prescription_items));
+
+    const updatedPkgRes = await client.query(`
+      UPDATE packages
+      SET package_name = CASE WHEN $1::boolean THEN $2 ELSE package_name END,
+          remarks = CASE WHEN $3::boolean THEN $4 ELSE remarks END,
+          correction_note = CASE WHEN $5::boolean THEN $6 ELSE correction_note END,
+          correction_status = CASE WHEN $5::boolean THEN 'open' ELSE correction_status END,
+          correction_noted_by = CASE WHEN $5::boolean THEN $7 ELSE correction_noted_by END,
+          correction_noted_at = CASE WHEN $5::boolean THEN now() ELSE correction_noted_at END,
+          correction_resolved_by = CASE WHEN $5::boolean THEN NULL ELSE correction_resolved_by END,
+          correction_resolved_at = CASE WHEN $5::boolean THEN NULL ELSE correction_resolved_at END,
+          correction_resolution_note = CASE WHEN $5::boolean THEN NULL ELSE correction_resolution_note END,
+          pro_rx_note_pending = CASE WHEN $5::boolean THEN false ELSE $8::boolean END,
+          doctor_rx_updated = false,
+          updated_at = now()
+      WHERE package_id = $9
+      RETURNING *
+    `, [
+      hasName,
+      hasName ? package_name.trim() : null,
+      hasRemarks,
+      hasRemarks ? (remarks ? String(remarks).trim() : null) : null,
+      hasSuperAdminNote,
+      hasSuperAdminNote ? trimmedSuperAdminNote : null,
+      hasSuperAdminNote ? req.user.user_id : null,
+      shouldPromptRxNote,
+      packageId
+    ]);
+    const updatedPkg = updatedPkgRes.rows[0];
+
+    if (Array.isArray(prescription_items)) {
+      let rxRes = await client.query(
+        `SELECT * FROM prescriptions WHERE package_id = $1 OR id = $2 ORDER BY id ASC LIMIT 1`,
+        [packageId, existingPkg.prescription_id || -1]
+      );
+      let prescription = rxRes.rows[0] || null;
+
+      if (!prescription && validatedItems.length > 0) {
+        const latestConsultRes = await client.query(`
+          SELECT c.doctor_id, c.appointment_id
+          FROM consultations c
+          WHERE c.patient_id = $1
+          ORDER BY c.consultation_id DESC
+          LIMIT 1
+        `, [existingPkg.patient_id]);
+        const resolvedDoctorId = existingPkg.doctor_id || latestConsultRes.rows[0]?.doctor_id || null;
+        const resolvedAppointmentId = latestConsultRes.rows[0]?.appointment_id || null;
+
+        const createdRxRes = await client.query(`
+          INSERT INTO prescriptions (
+            patient_id, doctor_id, appointment_id, package_id, created_by, branch_id, pharmacy_status
+          ) VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+          RETURNING *
+        `, [
+          existingPkg.patient_id,
+          resolvedDoctorId,
+          resolvedAppointmentId,
+          packageId,
+          req.user.user_id,
+          req.user.branch_id || existingPkg.branch_id || 1
+        ]);
+        prescription = createdRxRes.rows[0];
+
+        await client.query(`UPDATE packages SET prescription_id = $1 WHERE package_id = $2`, [prescription.id, packageId]);
+        updatedPkg.prescription_id = prescription.id;
+      }
+
+      if (prescription) {
+        // Preserve already-dispensed or partially-dispensed items so pharmacy dispense records remain intact
+        const lockedRes = await client.query(`
+          SELECT * FROM prescription_items
+          WHERE prescription_id = $1
+            AND (
+              COALESCE(dispense_status, 'pending') IN ('dispensed', 'partially_dispensed')
+              OR COALESCE(dispensed_quantity, 0) > 0
+            )
+        `, [prescription.id]);
+        const lockedMedIds = new Set(lockedRes.rows.map(r => r.medicine_id));
+
+        await client.query(`
+          DELETE FROM prescription_items
+          WHERE prescription_id = $1
+            AND COALESCE(dispense_status, 'pending') NOT IN ('dispensed', 'partially_dispensed')
+            AND COALESCE(dispensed_quantity, 0) = 0
+        `, [prescription.id]);
+
+        for (const item of validatedItems) {
+          if (lockedMedIds.has(item.medicine_id)) continue;
+          await client.query(`
+            INSERT INTO prescription_items (
+              prescription_id, medicine_id, dosage, quantity, frequency, route, duration_days, dispense_status
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+          `, [
+            prescription.id,
+            item.medicine_id,
+            item.dosage,
+            item.quantity,
+            item.frequency,
+            item.route,
+            item.duration_days
+          ]);
+        }
+
+        const allItemsRes = await client.query(
+          `SELECT dispense_status, dispensed_quantity FROM prescription_items WHERE prescription_id = $1`,
+          [prescription.id]
+        );
+        const allItems = allItemsRes.rows;
+        if (allItems.length > 0 && prescription.pharmacy_status !== 'cancelled') {
+          const fullyDispensedCount = allItems.filter(i => i.dispense_status === 'dispensed').length;
+          const anyDispensed = allItems.some(
+            i => ['dispensed', 'partially_dispensed'].includes(i.dispense_status) || (parseInt(i.dispensed_quantity, 10) || 0) > 0
+          );
+          const nextPharmacyStatus = fullyDispensedCount === allItems.length
+            ? 'dispensed'
+            : anyDispensed
+              ? 'partially_dispensed'
+              : 'pending';
+          await client.query(
+            `UPDATE prescriptions SET pharmacy_status = $1 WHERE id = $2`,
+            [nextPharmacyStatus, prescription.id]
+          );
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+    res.locals.auditEntry = {
+      module: 'PRO Packages',
+      action: 'Edit Package',
+      recordId: packageId,
+      oldValue: existingPkg,
+      newValue: updatedPkg
+    };
+    return res.json(formatResponse(true, updatedPkg, 'Package updated successfully'));
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('updatePackage error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  } finally {
+    client.release();
+  }
+}
+
 async function updatePackageStatus(req, res) {
   try {
     const packageId = parseInt(req.params.id);
@@ -1671,6 +1899,7 @@ async function reportPackageMistake(req, res) {
           correction_resolved_by = NULL,
           correction_resolved_at = NULL,
           correction_resolution_note = NULL,
+          pro_rx_note_pending = false,
           updated_at = now()
       WHERE package_id = $3
       RETURNING *
@@ -1684,6 +1913,27 @@ async function reportPackageMistake(req, res) {
     return res.json(formatResponse(true, result.rows[0], 'Mistake note sent to Super Admin for correction'));
   } catch (err) {
     console.error('reportPackageMistake error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function dismissPackageRxNote(req, res) {
+  try {
+    await ensurePackageCorrectionColumns(db);
+    const packageId = parseInt(req.params.id, 10);
+    if (!packageId) {
+      return res.status(400).json(formatResponse(false, null, 'Valid package ID is required'));
+    }
+    const result = await db.query(
+      `UPDATE packages SET pro_rx_note_pending = false, updated_at = now() WHERE package_id = $1 RETURNING *`,
+      [packageId]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Package not found'));
+    }
+    return res.json(formatResponse(true, result.rows[0], 'Reminder dismissed'));
+  } catch (err) {
+    console.error('dismissPackageRxNote error:', err);
     return res.status(500).json(formatResponse(false, null, 'Internal server error'));
   }
 }
@@ -1833,6 +2083,7 @@ async function superAdminFixPackage(req, res) {
           correction_resolved_by = $10,
           correction_resolved_at = now(),
           correction_resolution_note = COALESCE($11, correction_resolution_note),
+          pro_rx_note_pending = false,
           updated_at = now()
       WHERE package_id = $12
       RETURNING *
@@ -3038,7 +3289,10 @@ async function ensurePaymentCorrectionColumns(client = db) {
       ADD COLUMN IF NOT EXISTS correction_noted_at TIMESTAMP,
       ADD COLUMN IF NOT EXISTS correction_resolved_by INTEGER,
       ADD COLUMN IF NOT EXISTS correction_resolved_at TIMESTAMP,
-      ADD COLUMN IF NOT EXISTS correction_resolution_note TEXT
+      ADD COLUMN IF NOT EXISTS correction_resolution_note TEXT,
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated BOOLEAN DEFAULT false,
+      ADD COLUMN IF NOT EXISTS doctor_rx_updated_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS pro_rx_note_pending BOOLEAN DEFAULT false
   `);
   paymentCorrectionColsEnsured = true;
 }
@@ -3147,7 +3401,8 @@ async function reportPaymentMistake(req, res) {
           correction_noted_at = now(),
           correction_resolved_by = NULL,
           correction_resolved_at = NULL,
-          correction_resolution_note = NULL
+          correction_resolution_note = NULL,
+          doctor_rx_updated = false
       WHERE payment_id = $3
       RETURNING *
     `, [String(correction_note).trim(), req.user.user_id, paymentId]);
@@ -3200,7 +3455,8 @@ async function superAdminFixPayment(req, res) {
           correction_status = CASE WHEN correction_status IS NOT NULL THEN 'resolved' ELSE correction_status END,
           correction_resolved_by = $3,
           correction_resolved_at = now(),
-          correction_resolution_note = COALESCE($4, correction_resolution_note)
+          correction_resolution_note = COALESCE($4, correction_resolution_note),
+          doctor_rx_updated = false
       WHERE payment_id = $5
       RETURNING *
     `, [nextMethod, nextAmt, req.user.user_id, resolution_note ? String(resolution_note).trim() : null, paymentId]);
@@ -5005,7 +5261,7 @@ async function getProfile(req, res) {
     const result = await db.query(`
       SELECT u.user_id, u.employee_id, u.full_name, u.username, u.mobile_number, u.email,
              u.gender, to_char(u.date_of_joining, 'YYYY-MM-DD') as date_of_joining,
-             u.department, u.designation, u.role, u.status, u.branch_id,
+             u.department, u.designation, u.profile_photo as photo_url, u.profile_photo, u.role, u.status, u.branch_id,
              b.branch_name, b.branch_code
       FROM users u
       LEFT JOIN branches b ON u.branch_id = b.branch_id
@@ -5131,8 +5387,10 @@ module.exports = {
   getCounsellingHistory,
   createPackage,
   getPackages,
+  updatePackage,
   updatePackageStatus,
   reportPackageMistake,
+  dismissPackageRxNote,
   superAdminFixPackage,
   getPrescriptionDetails,
   modifyPrescriptionItem,

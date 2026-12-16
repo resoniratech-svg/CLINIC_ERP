@@ -411,7 +411,7 @@ async function getProfile(req, res) {
 
     const userRes = await db.query(`
       SELECT u.user_id, u.employee_id, u.full_name, u.mobile_number, u.email, u.gender,
-             u.username, u.department, u.designation, u.branch_id, u.role, u.status,
+             u.username, u.department, u.designation, u.profile_photo as photo_url, u.profile_photo, u.branch_id, u.role, u.status,
              u.last_login_at, u.created_at, u.updated_at,
              b.branch_name, b.branch_code
       FROM users u

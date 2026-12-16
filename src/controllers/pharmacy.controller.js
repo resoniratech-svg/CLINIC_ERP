@@ -1469,7 +1469,12 @@ async function getMedicines(req, res) {
     let query = `
       SELECT mm.*,
              COALESCE(mm.serial_number, 'MED-' || LPAD(mm.id::text, 5, '0')) as serial_number,
-             COALESCE((SELECT SUM(ms.quantity) FROM medicine_stock ms WHERE ms.medicine_id = mm.id), 0)::integer as quantity
+             COALESCE((SELECT SUM(ms.quantity) FROM medicine_stock ms WHERE ms.medicine_id = mm.id), 0)::integer as quantity,
+             (SELECT ms.expiry_date
+              FROM medicine_stock ms
+              WHERE ms.medicine_id = mm.id AND ms.quantity > 0
+              ORDER BY ms.expiry_date ASC NULLS LAST
+              LIMIT 1) as expiry_date
       FROM medicine_master mm
       WHERE 1=1
     `;
@@ -3781,7 +3786,7 @@ async function getProfile(req, res) {
     const result = await db.query(`
       SELECT u.user_id, u.employee_id, u.full_name, u.username, u.mobile_number, u.email,
              u.role, u.status, u.branch_id, b.branch_name, b.branch_code,
-             u.department, u.designation, u.created_at, u.last_login_at
+             u.department, u.designation, u.profile_photo as photo_url, u.profile_photo, u.created_at, u.last_login_at
       FROM users u
       LEFT JOIN branches b ON u.branch_id = b.branch_id
       WHERE u.user_id = $1
