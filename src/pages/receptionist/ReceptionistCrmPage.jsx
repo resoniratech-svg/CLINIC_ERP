@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
-import { receptionistApi } from '../../api';
+import { receptionistApi, proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { Modal } from '../../components/common/Modal';
 import { AutocompleteSearch } from '../../components/common/AutocompleteSearch';
@@ -55,6 +55,7 @@ const STATUS_BADGES = {
 
 export const ReceptionistCrmPage = () => {
   const location = useLocation();
+  const isProPortal = location.pathname.startsWith('/pro');
   const { showToast } = useToast();
 
   const [calls, setCalls] = useState([]);
@@ -93,7 +94,9 @@ export const ReceptionistCrmPage = () => {
   const fetchCalls = async () => {
     setLoading(true);
     try {
-      const res = await receptionistApi.getCallRecords();
+      const res = isProPortal
+        ? await proApi.getMyCallRecords()
+        : await receptionistApi.getCallRecords();
       if (res.success) {
         setCalls(res.data || []);
       }
@@ -115,7 +118,9 @@ export const ReceptionistCrmPage = () => {
     }
     setSearchingPt(true);
     try {
-      const res = await receptionistApi.searchPatients({ search: searchPtTerm.trim() });
+      const res = isProPortal
+        ? await proApi.searchCrmPatients({ search: searchPtTerm.trim() })
+        : await receptionistApi.searchPatients({ search: searchPtTerm.trim() });
       if (res.success && res.data?.patients?.length > 0) {
         setSearchResults(res.data.patients);
         if (res.data.patients.length === 1) {
@@ -173,7 +178,7 @@ export const ReceptionistCrmPage = () => {
 
     setSubmitting(true);
     try {
-      const res = await receptionistApi.logCallRecord({
+      const payload = {
         patient_id: selectedPatient.patient_id || undefined,
         lead_id: selectedPatient.lead_id || undefined,
         interaction_type: formData.interaction_type,
@@ -182,7 +187,10 @@ export const ReceptionistCrmPage = () => {
         callback_date: formData.call_status === 'callback_requested' ? formData.callback_date : null,
         callback_time: formData.call_status === 'callback_requested' ? formData.callback_time : null,
         remarks: formData.remarks.trim() || null,
-      });
+      };
+      const res = isProPortal
+        ? await proApi.logMyCallRecord(payload)
+        : await receptionistApi.logCallRecord(payload);
 
       if (res.success) {
         showToast(
@@ -704,7 +712,11 @@ export const ReceptionistCrmPage = () => {
 
             {!selectedPatient ? (
               <AutocompleteSearch
-                searchFn={(term, signal) => receptionistApi.searchPatients({ search: term })}
+                searchFn={(term, signal) =>
+                  isProPortal
+                    ? proApi.searchCrmPatients({ search: term })
+                    : receptionistApi.searchPatients({ search: term })
+                }
                 onSelect={(pt) => {
                   setSelectedPatient(pt);
                   setSearchResults([]);

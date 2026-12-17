@@ -386,6 +386,7 @@ export default function App() {
             <Route path="accountant/deposit" element={<PROAccountantPage />} />
             <Route path="accountant/grand-total" element={<PROAccountantPage />} />
             <Route path="crm" element={<Navigate to="/pro/crm/calls" replace />} />
+            <Route path="my-calls" element={<ReceptionistCrmPage />} />
             <Route path="crm/calls" element={<PROCRMPage />} />
             <Route path="crm/followups" element={<PROCRMPage />} />
             <Route path="crm/renewals" element={<PROCRMPage />} />

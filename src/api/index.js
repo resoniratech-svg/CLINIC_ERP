@@ -427,7 +427,12 @@ export const proApi = {
 
   // 14. PRO Profile
   getProfile: () => axiosClient.get('/pro/profile'),
-  updateProfile: (data) => axiosClient.put('/pro/profile', data)
+  updateProfile: (data) => axiosClient.put('/pro/profile', data),
+
+  // 15. Shared My Calls & Follow-ups (mirrors Receptionist CRM)
+  getMyCallRecords: (params) => axiosClient.get('/pro/crm/my-calls', { params }),
+  logMyCallRecord: (data) => axiosClient.post('/pro/crm/my-calls', data),
+  searchCrmPatients: (params) => axiosClient.get('/pro/crm/patients/search', { params })
 };
 
 export const couponsApi = {

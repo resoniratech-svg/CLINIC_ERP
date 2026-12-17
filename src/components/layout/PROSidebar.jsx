@@ -157,12 +157,12 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
             </NavLink>
           )}
 
-          {/* CRM / Calling - Single Direct Module */}
+          {/* My Calls & Follow-ups */}
           <NavLink
-            to="/pro/crm/calls"
+            to="/pro/my-calls"
             onClick={onCloseMobile}
             className={() => {
-              const isActive = location.pathname.startsWith('/pro/crm');
+              const isActive = location.pathname.startsWith('/pro/my-calls') || location.pathname.startsWith('/pro/crm');
               return `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
                 isActive
                   ? 'bg-[#1565C0] text-white shadow-md shadow-blue-900/20 border-l-4 border-[#D32F2F]'
@@ -172,10 +172,10 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
           >
             <PhoneCall
               className={`w-4 h-4 transition-colors ${
-                location.pathname.startsWith('/pro/crm') ? 'text-white' : 'text-[#1565C0]'
+                location.pathname.startsWith('/pro/my-calls') || location.pathname.startsWith('/pro/crm') ? 'text-white' : 'text-[#1565C0]'
               }`}
             />
-            <span>CRM / Calling</span>
+            <span>My Calls &amp; Follow-ups</span>
           </NavLink>
 
           {/* Documents */}
