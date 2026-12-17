@@ -12,9 +12,11 @@ import {
   User,
   LogOut,
   Building,
-  UserPlus
+  UserPlus,
+  CalendarOff
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { StaffAvatar } from '../common/StaffAvatar';
 
 export const PharmacySidebar = ({ isMobileOpen, onCloseMobile }) => {
   const { user, logout } = useAuth();
@@ -168,6 +170,12 @@ export const PharmacySidebar = ({ isMobileOpen, onCloseMobile }) => {
             <span>Leads</span>
           </NavLink>
 
+          {/* Apply Leave */}
+          <NavLink to="/pharmacy/leave" className={navLinkClasses} onClick={onCloseMobile}>
+            <CalendarOff className="w-4 h-4 text-[#1565C0]" />
+            <span>Apply Leave</span>
+          </NavLink>
+
           {/* My Profile */}
           <div className="pt-2">
             <NavLink to="/pharmacy/profile" className={navLinkClasses} onClick={onCloseMobile}>
@@ -181,9 +189,12 @@ export const PharmacySidebar = ({ isMobileOpen, onCloseMobile }) => {
         <div className="p-3 border-t border-slate-200/80 bg-white">
           <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-200/60">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#1565C0] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
-                {user?.full_name?.charAt(0)?.toUpperCase() || 'P'}
-              </div>
+              <StaffAvatar
+                photoUrl={user?.photo_url || user?.profile_photo}
+                name={user?.full_name}
+                fallback="P"
+                className="w-8 h-8 text-xs bg-[#1565C0] text-white shrink-0 shadow-2xs"
+              />
               <div className="truncate">
                 <p className="text-xs font-bold text-slate-900 truncate">
                   {user?.full_name || 'Pharmacist'}

@@ -90,6 +90,8 @@ import { ReportsPage } from './pages/reports/ReportsPage';
 import { RolesPermissionsPage } from './pages/settings/RolesPermissionsPage';
 import { HospitalSettingsPage } from './pages/settings/HospitalSettingsPage';
 import { ProfileSettingsPage } from './pages/settings/ProfileSettingsPage';
+import { StaffLeavePage } from './pages/common/StaffLeavePage';
+import { LeaveManagementPage } from './pages/leaves/LeaveManagementPage';
 import { CouponManagementPage } from './pages/coupons/CouponManagementPage';
 import { DocumentsPage } from './pages/documents/DocumentsPage';
 import { AuditLogsPage } from './pages/logs/AuditLogsPage';
@@ -169,6 +171,7 @@ export default function App() {
 
             {/* Leads */}
             <Route path="leads" element={<ExecutiveLeadsPage />} />
+            <Route path="leaves" element={<LeaveManagementPage />} />
 
             {/* Reports */}
             <Route path="reports" element={<ReportsPage />} />
@@ -268,6 +271,7 @@ export default function App() {
             } />
 
             {/* Profile — always accessible */}
+            <Route path="leave" element={<StaffLeavePage />} />
             <Route path="profile" element={<ReceptionistProfilePage />} />
           </Route>
 
@@ -289,6 +293,7 @@ export default function App() {
 
             {/* Leads */}
             <Route path="leads" element={<ExecutiveLeadsPage />} />
+            <Route path="leaves" element={<LeaveManagementPage />} />
             <Route path="leads/new" element={<ExecutiveLeadsPage />} />
             <Route path="leads/interested" element={<ExecutiveLeadsPage />} />
             <Route path="leads/not-interested" element={<ExecutiveLeadsPage />} />
@@ -304,6 +309,7 @@ export default function App() {
             <Route path="incentives" element={<ExecutiveIncentivesPage />} />
 
             {/* Profile */}
+            <Route path="leave" element={<StaffLeavePage />} />
             <Route path="profile" element={<ExecutiveProfilePage />} />
           </Route>
 
@@ -341,6 +347,7 @@ export default function App() {
 
             {/* Profile */}
             <Route path="leads" element={<ExecutiveLeadsPage />} />
+            <Route path="leave" element={<StaffLeavePage />} />
             <Route path="profile" element={<DoctorProfilePage />} />
           </Route>
 
@@ -398,6 +405,7 @@ export default function App() {
 
             <Route path="documents" element={<DocumentsPage />} />
             <Route path="leads" element={<ExecutiveLeadsPage />} />
+            <Route path="leave" element={<StaffLeavePage />} />
             <Route path="profile" element={<PROProfilePage />} />
           </Route>
 
@@ -426,6 +434,7 @@ export default function App() {
             <Route path="prescription-clarification" element={<Navigate to="/pharmacy/dispensing" replace />} />
             <Route path="patients" element={<PharmacyPatientsPage />} />
             <Route path="leads" element={<ExecutiveLeadsPage />} />
+            <Route path="leave" element={<StaffLeavePage />} />
             <Route path="profile" element={<PharmacyProfilePage />} />
           </Route>
 

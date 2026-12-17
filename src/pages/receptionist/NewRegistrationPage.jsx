@@ -98,6 +98,7 @@ export const NewRegistrationPage = () => {
   const prevApptTypeRef = useRef(formData.appointment_type);
   const [existingCheckLoading, setExistingCheckLoading] = useState(false);
   const [existingPatientInfo, setExistingPatientInfo] = useState(null);
+  const [matchingPatients, setMatchingPatients] = useState([]);
 
   // Completion Modal State (Real Consultation Invoice)
   const [registeredInvoiceTarget, setRegisteredInvoiceTarget] = useState(null);
@@ -329,12 +330,33 @@ export const NewRegistrationPage = () => {
     setIsFeeOverridden(false);
     setIsFreeConsultation(false);
     setExistingPatientInfo(null);
+    setMatchingPatients([]);
     setSelectedEmp(null);
     setSelectedReferringPt(null);
     setDoctorSearchTerm('');
   };
 
-  // Auto-check Mobile on blur
+  const handleUseExistingPatient = (match) => {
+    setExistingPatientInfo(match);
+    setFormData((prev) => {
+      const vName = match.village || '';
+      const mName = match.mandal || '';
+      const dispLoc = vName && mName ? `${vName}, ${mName}` : (vName || mName || match.village_mandal || prev.village_mandal);
+      return {
+        ...prev,
+        full_name: match.full_name || match.patient_name || prev.full_name,
+        age: match.age || prev.age,
+        gender: match.gender || prev.gender,
+        village_mandal: dispLoc,
+        village_id: match.village_id || null,
+        mandal_id: match.mandal_id || null,
+        appointment_type: 'renewal',
+      };
+    });
+    showToast(`Loaded existing patient: ${match.full_name || match.patient_name} (${match.registration_id})`, 'info');
+  };
+
+  // Auto-check Mobile on blur (shows matching patients as optional chips without overwriting New Patient form)
   const checkExistingMobile = async () => {
     const mobile = formData.mobile_number.trim();
     if (mobile.length >= 10) {
@@ -342,36 +364,18 @@ export const NewRegistrationPage = () => {
       try {
         const res = await receptionistApi.searchPatients({ search: mobile });
         if (res.success && res.data?.patients?.length > 0) {
-          const match = res.data.patients.find((p) => p.mobile_number === mobile);
-          if (match) {
-            setExistingPatientInfo(match);
-            setFormData((prev) => {
-              const vName = match.village || '';
-              const mName = match.mandal || '';
-              const dispLoc = vName && mName ? `${vName}, ${mName}` : (vName || mName || match.village_mandal || prev.village_mandal);
-              return {
-                ...prev,
-                full_name: match.full_name || match.patient_name || prev.full_name,
-                age: match.age || prev.age,
-                gender: match.gender || prev.gender,
-                village_mandal: dispLoc,
-                village_id: match.village_id || null,
-                mandal_id: match.mandal_id || null,
-                appointment_type: 'renewal', // auto recommend renewal for existing
-              };
-            });
-            showToast(`Existing patient detected: ${match.full_name || match.patient_name} (${match.registration_id})`, 'info');
-          } else {
-            setExistingPatientInfo(null);
-          }
+          const matches = res.data.patients.filter((p) => p.mobile_number === mobile);
+          setMatchingPatients(matches);
         } else {
-          setExistingPatientInfo(null);
+          setMatchingPatients([]);
         }
       } catch (e) {
-        setExistingPatientInfo(null);
+        setMatchingPatients([]);
       } finally {
         setExistingCheckLoading(false);
       }
+    } else {
+      setMatchingPatients([]);
     }
   };
 
@@ -419,6 +423,7 @@ export const NewRegistrationPage = () => {
     try {
       const payload = {
         mobile_number: formData.mobile_number.trim(),
+        existing_patient_id: existingPatientInfo?.patient_id || null,
         full_name: formData.full_name.trim(),
         age: formData.age ? parseInt(formData.age) : null,
         gender: formData.gender,
@@ -517,11 +522,49 @@ export const NewRegistrationPage = () => {
               <span>Patient Profile & Contact Information</span>
             </h3>
             {existingPatientInfo && (
-              <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
-                Existing Patient: {existingPatientInfo.registration_id}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                  Existing Patient: {existingPatientInfo.registration_id}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExistingPatientInfo(null);
+                    setFormData((prev) => ({
+                      ...prev,
+                      full_name: '',
+                      age: '',
+                      appointment_type: 'new',
+                    }));
+                  }}
+                  className="text-[11px] font-bold text-blue-700 hover:underline cursor-pointer"
+                >
+                  Register New Instead
+                </button>
+              </div>
             )}
           </div>
+
+          {!existingPatientInfo && matchingPatients.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-semibold text-amber-900">
+                Existing patient(s) with this mobile:
+              </span>
+              {matchingPatients.map((mp) => (
+                <button
+                  key={mp.patient_id}
+                  type="button"
+                  onClick={() => handleUseExistingPatient(mp)}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold transition cursor-pointer"
+                >
+                  {mp.full_name || mp.patient_name} ({mp.registration_id}) — Use Existing
+                </button>
+              ))}
+              <span className="text-slate-500">
+                or continue filling details below to register a new patient with this number.
+              </span>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             {/* Mobile Number */}

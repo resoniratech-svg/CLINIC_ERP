@@ -14,9 +14,11 @@ import {
   Building,
   Ticket,
   FileText,
-  UserPlus
+  UserPlus,
+  CalendarOff
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { StaffAvatar } from '../common/StaffAvatar';
 
 export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
   const { user, logout, hasPermission } = useAuth();
@@ -99,27 +101,6 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
           <NavLink to="/pro/packages" className={navLinkClasses}>
             <Package className="w-4 h-4 text-[#1565C0]" />
             <span>Packages / Plans</span>
-          </NavLink>
-
-          {/* Billing - Single Direct Module */}
-          <NavLink
-            to="/pro/billing/new"
-            onClick={onCloseMobile}
-            className={() => {
-              const isActive = location.pathname.startsWith('/pro/billing');
-              return `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                isActive
-                  ? 'bg-[#1565C0] text-white shadow-md shadow-blue-900/20 border-l-4 border-[#D32F2F]'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`;
-            }}
-          >
-            <Receipt
-              className={`w-4 h-4 transition-colors ${
-                location.pathname.startsWith('/pro/billing') ? 'text-white' : 'text-[#1565C0]'
-              }`}
-            />
-            <span>Billing</span>
           </NavLink>
 
           {/* Payments - Single Direct Module */}
@@ -217,6 +198,16 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
             <span>Leads</span>
           </NavLink>
 
+          {/* Apply Leave */}
+          <NavLink to="/pro/leave" className={navLinkClasses} onClick={onCloseMobile}>
+            <CalendarOff
+              className={`w-4 h-4 transition-colors ${
+                location.pathname.startsWith('/pro/leave') ? 'text-white' : 'text-[#1565C0]'
+              }`}
+            />
+            <span>Apply Leave</span>
+          </NavLink>
+
           {/* My Profile */}
           <NavLink to="/pro/profile" className={navLinkClasses}>
             <User className="w-4 h-4 text-[#1565C0]" />
@@ -227,10 +218,13 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
         {/* User Card & Logout Footer */}
         <div className="p-3 border-t border-slate-200/80 bg-white">
           <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-200/80 shadow-2xs">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#1565C0] text-white font-black flex items-center justify-center text-xs shrink-0 shadow-xs">
-                {user?.full_name?.charAt(0) || 'P'}
-              </div>
+              <div className="flex items-center gap-2.5 min-w-0">
+              <StaffAvatar
+                photoUrl={user?.photo_url || user?.profile_photo}
+                name={user?.full_name}
+                fallback="P"
+                className="w-8 h-8 text-xs bg-[#1565C0] text-white shrink-0 shadow-xs"
+              />
               <div className="truncate">
                 <div className="text-xs font-bold text-slate-800 truncate">{user?.full_name || 'PRO Manager'}</div>
                 <div className="text-[10px] text-slate-400 capitalize">{user?.role?.replace('_', ' ') || 'PRO / Manager'}</div>

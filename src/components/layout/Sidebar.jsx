@@ -22,7 +22,8 @@ import {
   Sparkles,
   Ticket,
   FileText,
-  UserPlus
+  UserPlus,
+  CalendarOff
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -191,6 +192,12 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
           <NavLink to="/appointments" onClick={handleClose} className={navLinkClasses}>
             <Calendar className="w-4 h-4 text-slate-500" />
             <span>Appointment Registry</span>
+          </NavLink>
+
+          {/* Leave Management */}
+          <NavLink to="/leaves" onClick={handleClose} className={navLinkClasses}>
+            <CalendarOff className="w-4 h-4 text-red-500" />
+            <span>Leave Management</span>
           </NavLink>
 
           {/* Targets */}

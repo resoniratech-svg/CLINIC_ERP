@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Menu, Stethoscope, Building, ShieldCheck, Users, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { StaffAvatar } from '../common/StaffAvatar';
 
 export const DoctorHeader = ({ onToggleMobile }) => {
   const { user, logout } = useAuth();
@@ -53,9 +54,12 @@ export const DoctorHeader = ({ onToggleMobile }) => {
 
         {/* User Name */}
         <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-600 font-medium">
-          <div className="w-6 h-6 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center text-[10px]">
-            {user?.full_name?.charAt(0) || 'D'}
-          </div>
+          <StaffAvatar
+            photoUrl={user?.photo_url || user?.profile_photo}
+            name={user?.full_name}
+            fallback="D"
+            className="w-6 h-6 text-[10px] bg-emerald-600 text-white"
+          />
           <span className="truncate max-w-[120px]">{user?.full_name}</span>
         </div>
 

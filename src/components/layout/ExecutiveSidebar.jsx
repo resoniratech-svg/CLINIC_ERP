@@ -14,9 +14,11 @@ import {
   LogOut,
   ChevronDown,
   Building,
-  Headphones
+  Headphones,
+  CalendarOff
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { StaffAvatar } from '../common/StaffAvatar';
 
 export const ExecutiveSidebar = ({ isMobileOpen, onCloseMobile }) => {
   const { user, logout } = useAuth();
@@ -225,6 +227,18 @@ export const ExecutiveSidebar = ({ isMobileOpen, onCloseMobile }) => {
             </NavLink>
           </div>
 
+          {/* 7. Apply Leave */}
+          <div>
+            <NavLink
+              to="/executive/leave"
+              onClick={onCloseMobile}
+              className={navLinkClasses}
+            >
+              <CalendarOff className="w-4 h-4 text-indigo-600" />
+              <span>Apply Leave</span>
+            </NavLink>
+          </div>
+
           {/* 8. My Profile */}
           <div className="pt-2 border-t border-slate-100">
             <NavLink
@@ -242,9 +256,12 @@ export const ExecutiveSidebar = ({ isMobileOpen, onCloseMobile }) => {
         <div className="p-3 border-t border-slate-100 bg-slate-50/50">
           <div className="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200/80 shadow-2xs">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs shrink-0">
-                {user?.full_name?.charAt(0) || 'E'}
-              </div>
+              <StaffAvatar
+                photoUrl={user?.photo_url || user?.profile_photo}
+                name={user?.full_name}
+                fallback="E"
+                className="w-8 h-8 text-xs bg-indigo-100 text-indigo-700 shrink-0"
+              />
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-900 truncate">
                   {user?.full_name || 'Executive'}

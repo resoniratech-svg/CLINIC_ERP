@@ -87,6 +87,7 @@ export const PaymentReceiptTemplate = ({
   gender,
   patientMobile,
   patientLocation,
+  renewalDate,
   doctorName,
   doctorSpecialization,
   billNumber,
@@ -253,6 +254,18 @@ export const PaymentReceiptTemplate = ({
             <span>
               Mobile: <span className="font-mono">{safeText(patientMobile, '-')}</span>
             </span>
+            {renewalDate && (
+              <span>
+                Renewal Date:{' '}
+                <span className="font-mono font-bold text-[#1565C0]">
+                  {new Date(renewalDate).toLocaleDateString('en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric'
+                  })}
+                </span>
+              </span>
+            )}
           </div>
           {demoParts.length > 0 && (
             <div className="text-[11.5px] text-slate-500 pt-0.5">

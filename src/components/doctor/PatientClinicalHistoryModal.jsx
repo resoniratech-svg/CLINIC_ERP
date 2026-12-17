@@ -638,6 +638,79 @@ export const PatientClinicalHistoryModal = ({
                     )}
                   </div>
 
+                  {/* PRO Package Prescriptions */}
+                  {Array.isArray(overview?.package_prescriptions) && overview.package_prescriptions.length > 0 && (
+                    <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/30 space-y-3">
+                      <h4 className="font-black text-indigo-900 flex items-center gap-2 text-xs uppercase tracking-wider">
+                        <Pill className="w-4 h-4 text-indigo-600" />
+                        <span>PRO Package Prescriptions ({overview.package_prescriptions.length})</span>
+                      </h4>
+                      <div className="space-y-3">
+                        {overview.package_prescriptions.map((pkg) => (
+                          <div key={pkg.package_id} className="p-3 rounded-xl border border-indigo-200 bg-white space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="font-bold text-slate-900 text-xs flex items-center gap-2">
+                                <span>{pkg.package_name}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-800">
+                                  {pkg.status}
+                                </span>
+                              </div>
+                              <span className="text-[11px] text-slate-500 font-medium">
+                                PRO: <strong className="text-slate-700">{pkg.pro_name || 'PRO'}</strong>
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-slate-600">
+                              {pkg.given_date && (
+                                <span>
+                                  Given Date:{' '}
+                                  <strong className="text-slate-800">{formatDisplayDate(pkg.given_date)}</strong>
+                                </span>
+                              )}
+                              {pkg.renewal_date && (
+                                <span>
+                                  Renewal Date:{' '}
+                                  <strong className="text-indigo-700">{formatDisplayDate(pkg.renewal_date)}</strong>
+                                </span>
+                              )}
+                            </div>
+
+                            {pkg.medicines?.length > 0 ? (
+                              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                                <table className="w-full text-left border-collapse text-xs">
+                                  <thead>
+                                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+                                      <th className="py-2 px-3">Medicine</th>
+                                      <th className="py-2 px-3">Dosage</th>
+                                      <th className="py-2 px-3">Frequency</th>
+                                      <th className="py-2 px-3">Duration</th>
+                                      <th className="py-2 px-3">Qty</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {pkg.medicines.map((m, idx) => (
+                                      <tr key={`${pkg.package_id}-med-${idx}`}>
+                                        <td className="py-2 px-3 font-bold text-slate-900">{m.medicine_name}</td>
+                                        <td className="py-2 px-3 text-slate-700">{m.dosage || '—'}</td>
+                                        <td className="py-2 px-3 text-slate-700">{m.frequency || '—'}</td>
+                                        <td className="py-2 px-3 text-slate-700">
+                                          {m.duration_days ? `${m.duration_days} days` : '—'}
+                                        </td>
+                                        <td className="py-2 px-3 font-mono font-bold text-slate-800">{m.quantity ?? '—'}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-slate-400 italic">No medicines attached to this package.</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* 7. Summary & Complete */}
                   <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
                     <h4 className="font-black text-slate-900 flex items-center gap-2 text-xs uppercase tracking-wider">

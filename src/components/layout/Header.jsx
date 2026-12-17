@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Menu, LogOut, ShieldCheck, MapPin, KeyRound } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ChangePasswordModal } from '../../pages/auth/ChangePasswordModal';
+import { StaffAvatar } from '../common/StaffAvatar';
 
 export const Header = ({ onToggleSidebar }) => {
   const { user, logout } = useAuth();
@@ -38,11 +39,12 @@ export const Header = ({ onToggleSidebar }) => {
             <div className="text-xs font-bold text-slate-900">{user?.full_name || 'Super Admin'}</div>
             <div className="text-[11px] text-slate-400 font-mono">{user?.employee_id || 'EMP000'}</div>
           </div>
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-red-600 p-0.5 shadow-xs">
-            <div className="w-full h-full bg-white rounded-[10px] flex items-center justify-center text-blue-800 font-black text-sm">
-              {user?.full_name ? user.full_name.charAt(0).toUpperCase() : 'W'}
-            </div>
-          </div>
+          <StaffAvatar
+            photoUrl={user?.photo_url || user?.profile_photo}
+            name={user?.full_name}
+            fallback="W"
+            className="w-9 h-9 text-sm bg-blue-100 text-blue-800 shadow-xs"
+          />
 
           <button
             onClick={() => setIsPasswordModalOpen(true)}

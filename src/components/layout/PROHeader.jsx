@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, Users, Building, Receipt, LogOut, Briefcase } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { StaffAvatar } from '../common/StaffAvatar';
 
 export const PROHeader = ({ onToggleMobile }) => {
   const { user, logout } = useAuth();
@@ -55,18 +56,6 @@ export const PROHeader = ({ onToggleMobile }) => {
           <span>Patient Queue</span>
         </Link>
 
-        <Link
-          to="/pro/billing/new"
-          className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            isBillingActive
-              ? 'bg-[#D32F2F] text-white shadow-xs shadow-red-500/20'
-              : 'bg-blue-50/80 hover:bg-blue-100 text-[#1565C0] border border-blue-200'
-          }`}
-        >
-          <Receipt className={`w-3.5 h-3.5 ${isBillingActive ? 'text-white' : 'text-[#1565C0]'}`} />
-          <span>New Bill</span>
-        </Link>
-
         {/* Role Badge */}
         <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200/80 text-[#1565C0] text-xs font-bold">
           <Briefcase className="w-3.5 h-3.5 text-[#1565C0]" />
@@ -75,9 +64,12 @@ export const PROHeader = ({ onToggleMobile }) => {
 
         {/* User Name */}
         <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-600 font-medium">
-          <div className="w-6 h-6 rounded-full bg-[#1565C0] text-white font-bold flex items-center justify-center text-[10px] shadow-2xs">
-            {user?.full_name?.charAt(0) || 'P'}
-          </div>
+          <StaffAvatar
+            photoUrl={user?.photo_url || user?.profile_photo}
+            name={user?.full_name}
+            fallback="P"
+            className="w-6 h-6 text-[10px] bg-[#1565C0] text-white shadow-2xs"
+          />
           <span className="truncate max-w-[120px]">{user?.full_name}</span>
         </div>
 

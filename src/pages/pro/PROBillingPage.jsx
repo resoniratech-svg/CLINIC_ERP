@@ -956,13 +956,16 @@ const PROBillingPageContent = () => {
 
       if (res.success) {
         const bill = res.data;
+        const createdFinalAmt = parseFloat(bill?.final_amount ?? bill?.total_amount ?? 0);
+        const createdPatientName =
+          bill?.patient_name ||
+          patientLookup?.patient?.full_name ||
+          patientLookup?.patient?.patient_name ||
+          `Patient #${pId}`;
         const couponMsg = bill?.coupon_code ? ` (Referral Coupon ${bill.coupon_code} redeemed!)` : '';
-        showToast(`Invoice ${bill?.bill_number || ''} created successfully for ${formatCurrency(bill?.final_amount || bill?.total_amount || 0)}${couponMsg}!`, 'success');
-        if (safeReturnTo) {
-          navigate(safeReturnTo, { replace: true });
-          return;
-        }
-        // Reset form & switch to pending bills
+        showToast(`Invoice ${bill?.bill_number || ''} created successfully for ${formatCurrency(createdFinalAmt)}${couponMsg}!`, 'success');
+
+        // Reset form
         setForm({
           patient_id: '',
           doctor_id: '1',
@@ -977,6 +980,25 @@ const PROBillingPageContent = () => {
         setPatientLookup({ loading: false, patient: null, error: null });
         setAvailablePackages([]);
         setPrescribedTreatments([]);
+
+        if (createdFinalAmt > 0 && bill?.bill_id) {
+          // Immediately open Record Payment modal so PRO can choose payment method & collect amount
+          setPaymentModalBill({
+            ...bill,
+            patient_id: bill.patient_id || pId,
+            patient_name: createdPatientName,
+            total_amount: createdFinalAmt,
+            final_amount: createdFinalAmt,
+            paid_amount: 0,
+          });
+          setShowPaymentModal(true);
+          return;
+        }
+
+        if (safeReturnTo) {
+          navigate(safeReturnTo, { replace: true });
+          return;
+        }
         handleTabChange('pending');
       }
     } catch (err) {

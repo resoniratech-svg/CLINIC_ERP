@@ -93,13 +93,14 @@ export const ReceptionistAppointmentsPage = () => {
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [customFee, setCustomFee] = useState('');
   const [discountAmount, setDiscountAmount] = useState('');
+  const [customConsultationType, setCustomConsultationType] = useState('');
 
   const formatDocName = (name) => {
     if (!name) return 'Doctor';
     return name.trim().startsWith('Dr.') ? name.trim() : `Dr. ${name.trim()}`;
   };
 
-  const ZERO_FEE_TYPES = new Set(['followup', 'pickup', 'courier', 'renewal']);
+  const ZERO_FEE_TYPES = new Set(['followup', 'pickup', 'courier', 'renewal', 'custom']);
   const isZeroFeeBooking = ZERO_FEE_TYPES.has(newBookingData.appointment_type);
 
   const selectedDoc = doctors.find((d) => String(d.doctor_id) === String(newBookingData.doctor_id));
@@ -121,7 +122,10 @@ export const ReceptionistAppointmentsPage = () => {
         .then((res) => {
           if (res.success) {
             setPatientVisitStatus(res.data);
-            setNewBookingData((prev) => ({ ...prev, appointment_type: 'followup' }));
+            setNewBookingData((prev) => ({
+              ...prev,
+              appointment_type: prev.appointment_type === 'custom' ? 'custom' : 'followup',
+            }));
           } else {
             setPatientVisitStatus(null);
           }
@@ -251,6 +255,11 @@ export const ReceptionistAppointmentsPage = () => {
       return;
     }
 
+    if (newBookingData.appointment_type === 'custom' && !customConsultationType.trim()) {
+      showToast('Please enter the custom consultation type', 'warning');
+      return;
+    }
+
     // Client-side gating check for follow-up appointments
     if (newBookingData.appointment_type === 'followup' && patientVisitStatus && !patientVisitStatus.is_ready_for_followup && !allowOverride) {
       showToast(patientVisitStatus.pending_reason || 'Previous visit is not completed. Please check override if authorized.', 'error');
@@ -264,7 +273,10 @@ export const ReceptionistAppointmentsPage = () => {
         doctor_id: parseInt(newBookingData.doctor_id),
         appointment_date: newBookingData.appointment_date,
         appointment_time: newBookingData.appointment_time,
-        appointment_type: newBookingData.appointment_type,
+        appointment_type:
+          newBookingData.appointment_type === 'custom'
+            ? customConsultationType.trim()
+            : newBookingData.appointment_type,
         remarks: newBookingData.remarks || null,
         collect_payment: isZeroFeeBooking ? false : collectPayment,
         payment_method: isZeroFeeBooking ? null : paymentMethod,
@@ -283,6 +295,7 @@ export const ReceptionistAppointmentsPage = () => {
         setIsNewBookingOpen(false);
         setBookingPatient(null);
         setCustomFee('');
+        setCustomConsultationType('');
         setDiscountAmount('');
         setAllowOverride(false);
         fetchAppointments();
@@ -445,12 +458,20 @@ export const ReceptionistAppointmentsPage = () => {
                         {/* Payment Status Badge */}
                         <span
                           className={`px-2 py-0.5 rounded-full text-[9px] font-bold inline-flex items-center gap-1 ${
-                            a.payment_status === 'paid'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
+                            parseFloat(a.consultation_fee || 0) === 0
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : a.payment_status === 'paid'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          <span>{a.payment_status === 'paid' ? 'Paid' : 'Unpaid'}</span>
+                          <span>
+                            {parseFloat(a.consultation_fee || 0) === 0
+                              ? 'Free'
+                              : a.payment_status === 'paid'
+                                ? 'Paid'
+                                : 'Unpaid'}
+                          </span>
                           {a.consultation_fee !== null && a.consultation_fee !== undefined && (
                             <span className="font-mono font-semibold">(₹{parseFloat(a.consultation_fee)})</span>
                           )}
@@ -808,37 +829,38 @@ export const ReceptionistAppointmentsPage = () => {
           )}
 
           {/* 3. Consultation Type */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+          <div className="space-y-2">
+            <label className="block text-[11px] font-semibold text-slate-700">
               Consultation Type *
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {[
-                { id: 'followup', label: 'Follow-up', desc: 'Standard Follow-up' },
-                { id: 'pickup', label: 'Pickup', desc: 'Medicine Pickup' },
-                { id: 'courier', label: 'Courier', desc: 'Medicine Courier' },
-                { id: 'renewal', label: 'Renewal', desc: 'Membership Renewal' },
-              ].map((t) => {
-                const isSelected = newBookingData.appointment_type === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      setNewBookingData((prev) => ({ ...prev, appointment_type: t.id }));
-                    }}
-                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-blue-600 bg-blue-50/80 font-bold text-blue-900 ring-2 ring-blue-500/20'
-                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-bold">{t.label}</div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">{t.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
+            <select
+              value={newBookingData.appointment_type}
+              onChange={(e) => {
+                const val = e.target.value;
+                setNewBookingData((prev) => ({ ...prev, appointment_type: val }));
+                if (val !== 'custom') {
+                  setCustomConsultationType('');
+                }
+              }}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none cursor-pointer"
+            >
+              <option value="followup">Follow-up (Standard Follow-up)</option>
+              <option value="pickup">Pickup (Medicine Pickup)</option>
+              <option value="courier">Courier (Medicine Courier)</option>
+              <option value="renewal">Renewal (Membership Renewal)</option>
+              <option value="custom">Custom (Enter Type of Consultation)</option>
+            </select>
+
+            {newBookingData.appointment_type === 'custom' && (
+              <input
+                type="text"
+                required
+                value={customConsultationType}
+                onChange={(e) => setCustomConsultationType(e.target.value)}
+                placeholder="Enter type of consultation (e.g. Video Consult, Skin Review...)"
+                className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            )}
           </div>
 
           {/* 4. Searchable Doctor Selection */}

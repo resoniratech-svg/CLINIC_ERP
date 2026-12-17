@@ -453,3 +453,11 @@ export const documentsApi = {
   deleteDocument: (id) => axiosClient.delete(`/documents/${id}`),
 };
 
+export const leavesApi = {
+  applyLeave: (data) => axiosClient.post('/leaves/apply', data),
+  getMyLeaves: () => axiosClient.get('/leaves/my'),
+  getAllLeaves: (params) => axiosClient.get('/leaves', { params }),
+  reviewLeave: (id, data) => axiosClient.put(`/leaves/${id}/review`, data),
+  fetchProofBlob: (id) => axiosClient.get(`/leaves/${id}/proof`, { responseType: 'blob' }),
+};
+

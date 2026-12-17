@@ -63,10 +63,11 @@ export const PharmacyInventoryHubPage = () => {
   // 2. Stock state
   const [stockList, setStockList] = useState([]);
 
-  // 3. Formulary Add Medicine state (Canonical 4 fields + expiry date)
+  // 3. Formulary Add Medicine state (Canonical 4 fields + manufacturer + expiry date)
   const [tabAddForm, setTabAddForm] = useState({
     medicine_name: '',
     strength: '',
+    manufacturer: '',
     quantity: '',
     expiry_date: '',
   });
@@ -203,6 +204,7 @@ export const PharmacyInventoryHubPage = () => {
       setMedFormData({
         medicine_name: med.medicine_name || '',
         strength: med.strength || '',
+        manufacturer: med.manufacturer || '',
         quantity: med.quantity !== null && med.quantity !== undefined ? med.quantity : '',
         expiry_date: med.expiry_date ? String(med.expiry_date).slice(0, 10) : '',
         serial_number: med.serial_number || `MED-${String(med.id).padStart(5, '0')}`,
@@ -213,6 +215,7 @@ export const PharmacyInventoryHubPage = () => {
       setMedFormData({
         medicine_name: '',
         strength: '',
+        manufacturer: '',
         quantity: '',
         expiry_date: '',
       });
@@ -250,12 +253,14 @@ export const PharmacyInventoryHubPage = () => {
     }
 
     const trimmedStrength = medFormData.strength.trim();
+    const trimmedManufacturer = (medFormData.manufacturer || '').trim();
     setSavingMed(true);
     try {
       if (editingMed) {
         const res = await pharmacyApi.updateMedicine(editingMed.id, {
           medicine_name: medFormData.medicine_name.trim(),
           strength: trimmedStrength || null,
+          manufacturer: trimmedManufacturer || null,
           quantity: medFormData.quantity !== '' ? parseInt(medFormData.quantity, 10) : undefined,
         });
         if (res.success) {
@@ -270,6 +275,7 @@ export const PharmacyInventoryHubPage = () => {
         const res = await pharmacyApi.createMedicine({
           medicine_name: medFormData.medicine_name.trim(),
           strength: trimmedStrength || null,
+          manufacturer: trimmedManufacturer || null,
           quantity: medFormData.quantity !== '' ? parseInt(medFormData.quantity, 10) : undefined,
           expiry_date: medFormData.expiry_date || undefined,
         });
@@ -279,6 +285,7 @@ export const PharmacyInventoryHubPage = () => {
           setMedFormData({
             medicine_name: '',
             strength: '',
+            manufacturer: '',
             quantity: '',
             expiry_date: '',
           });
@@ -399,11 +406,13 @@ export const PharmacyInventoryHubPage = () => {
     }
 
     const trimmedStrength = tabAddForm.strength.trim();
+    const trimmedManufacturer = (tabAddForm.manufacturer || '').trim();
     setTabAddSaving(true);
     try {
       const res = await pharmacyApi.createMedicine({
         medicine_name: tabAddForm.medicine_name.trim(),
         strength: trimmedStrength || null,
+        manufacturer: trimmedManufacturer || null,
         quantity: tabAddForm.quantity !== '' ? parseInt(tabAddForm.quantity, 10) : undefined,
         expiry_date: tabAddForm.expiry_date || undefined,
       });
@@ -416,6 +425,7 @@ export const PharmacyInventoryHubPage = () => {
         setTabAddForm({
           medicine_name: '',
           strength: '',
+          manufacturer: '',
           quantity: '',
           expiry_date: '',
         });
@@ -667,6 +677,7 @@ export const PharmacyInventoryHubPage = () => {
                       <th className="py-3.5 px-4">Serial Number</th>
                       <th className="py-3.5 px-4">Medicine Name</th>
                       <th className="py-3.5 px-4">Potency / Strength</th>
+                      <th className="py-3.5 px-4">Manufacturer</th>
                       <th className="py-3.5 px-4">Quantity</th>
                       <th className="py-3.5 px-4">Expiry Date</th>
                       <th className="py-3.5 px-4 text-right">Actions</th>
@@ -685,6 +696,9 @@ export const PharmacyInventoryHubPage = () => {
                         </td>
                         <td className="py-3.5 px-4 font-mono font-semibold text-slate-700">
                           {m.strength || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-700 font-medium">
+                          {m.manufacturer || '—'}
                         </td>
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
                           {m.quantity !== null && m.quantity !== undefined ? (
@@ -786,6 +800,7 @@ export const PharmacyInventoryHubPage = () => {
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
                       <th className="p-4">Batch No</th>
                       <th className="p-4">Medicine & Strength</th>
+                      <th className="p-4">Manufacturer</th>
                       <th className="p-4">Expiry Date</th>
                       <th className="p-4">Quantity Available</th>
                       <th className="p-4">MRP (₹)</th>
@@ -804,6 +819,9 @@ export const PharmacyInventoryHubPage = () => {
                           <td className="p-4">
                             <div className="font-bold text-slate-800 text-sm">{s.medicine_name}</div>
                             <div className="text-slate-400 text-2xs">{s.strength || '—'}</div>
+                          </td>
+                          <td className="p-4 text-slate-700 font-medium">
+                            {s.manufacturer || '—'}
                           </td>
                           <td className="p-4">
                             <span
@@ -907,6 +925,19 @@ export const PharmacyInventoryHubPage = () => {
                   onChange={(e) => setTabAddForm({ ...tabAddForm, strength: e.target.value })}
                   placeholder="e.g. 30C, 200C, 1M, Q (optional)"
                   className="w-full bg-white border border-slate-200 text-slate-800 text-xs font-mono rounded-xl p-3 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Manufacturer (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={tabAddForm.manufacturer}
+                  onChange={(e) => setTabAddForm({ ...tabAddForm, manufacturer: e.target.value })}
+                  placeholder="e.g. SBL, Dr. Reckeweg, Cipla (optional)"
+                  className="w-full bg-white border border-slate-200 text-slate-800 text-xs rounded-xl p-3 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
                 />
               </div>
 
@@ -1755,6 +1786,19 @@ export const PharmacyInventoryHubPage = () => {
               onChange={(e) => setMedFormData({ ...medFormData, strength: e.target.value })}
               placeholder="e.g. 30C, 200C, 1M, Q (optional)"
               className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
+              Manufacturer (Optional)
+            </label>
+            <input
+              type="text"
+              value={medFormData.manufacturer || ''}
+              onChange={(e) => setMedFormData({ ...medFormData, manufacturer: e.target.value })}
+              placeholder="e.g. SBL, Dr. Reckeweg, Cipla (optional)"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>
 

@@ -220,6 +220,66 @@ export const DoctorPatientsPage = () => {
                 </div>
               )}
 
+              {/* PRO Package Prescriptions (Below Previous Prescriptions) */}
+              {overview.package_prescriptions?.length > 0 && (
+                <div>
+                  <h4 className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider mb-2">
+                    PRO Package Prescriptions ({overview.package_prescriptions.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {overview.package_prescriptions.slice(0, 10).map((pkg) => (
+                      <div key={pkg.package_id} className="p-2.5 bg-indigo-50/50 rounded-lg border border-indigo-200/80 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <span>{pkg.package_name}</span>
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-indigo-100 text-indigo-800">
+                              {pkg.status}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 font-medium">PRO: {pkg.pro_name || 'PRO'}</span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-slate-600">
+                          {pkg.given_date && (
+                            <span>
+                              Given Date:{' '}
+                              <strong className="text-slate-800">
+                                {new Date(pkg.given_date).toLocaleDateString('en-IN')}
+                              </strong>
+                            </span>
+                          )}
+                          {pkg.renewal_date && (
+                            <span>
+                              Renewal Date:{' '}
+                              <strong className="text-indigo-700">
+                                {new Date(pkg.renewal_date).toLocaleDateString('en-IN')}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                          {pkg.medicines?.length > 0 ? (
+                            pkg.medicines.map((m, i) => (
+                              <span
+                                key={i}
+                                className="px-1.5 py-0.5 bg-white text-indigo-800 border border-indigo-200 rounded text-[10px] font-medium"
+                              >
+                                {m.medicine_name}
+                                {m.duration_days ? ` (${m.duration_days}d` : ''}
+                                {m.quantity ? ` • ${m.quantity} qty)` : m.duration_days ? ')' : ''}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[10px] text-slate-400 italic">No medicines attached</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Previous Treatments */}
               {overview.previous_treatments?.length > 0 && (
                 <div>
