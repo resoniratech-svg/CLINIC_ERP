@@ -571,9 +571,17 @@ async function getPatientOverview(req, res) {
 }
 
 // 3.5 New Patient Registration
+let patientMobileNonUniqueEnsured = false;
+async function ensurePatientMobileNonUnique(client = db) {
+  if (patientMobileNonUniqueEnsured) return;
+  await client.query(`ALTER TABLE patients DROP CONSTRAINT IF EXISTS patients_mobile_number_key`);
+  patientMobileNonUniqueEnsured = true;
+}
+
 async function registerPatient(req, res) {
   const client = await db.pool.connect();
   try {
+    await ensurePatientMobileNonUnique(client);
     await client.query('BEGIN');
 
     const p = req.body.patient || {};
@@ -596,6 +604,7 @@ async function registerPatient(req, res) {
     const lead_id = req.body.lead_id || p.lead_id;
     const referring_employee_id = req.body.referring_employee_id || req.body.referral_employee_id;
     const referring_patient_id = req.body.referring_patient_id || req.body.referral_patient_id;
+    const existing_patient_id = req.body.existing_patient_id || p.existing_patient_id || p.patient_id;
 
     const assigned_doctor_id = req.body.assigned_doctor_id || a.doctor_id || a.assigned_doctor_id;
     const appointment_date = req.body.appointment_date || a.appointment_date;
@@ -699,7 +708,10 @@ async function registerPatient(req, res) {
     let targetPatient = null;
     let targetPatientId = null;
     let classification = 'new';
-    const existingPt = await client.query(`SELECT * FROM patients WHERE mobile_number = $1`, [numericMobile]);
+    const parsedExistingId = existing_patient_id ? parseInt(existing_patient_id, 10) : null;
+    const existingPt = parsedExistingId && !isNaN(parsedExistingId)
+      ? await client.query(`SELECT * FROM patients WHERE patient_id = $1`, [parsedExistingId])
+      : { rows: [] };
 
     if (existingPt.rows.length > 0) {
       targetPatient = existingPt.rows[0];
@@ -1060,15 +1072,6 @@ async function updatePatient(req, res) {
         return res.status(400).json(formatResponse(false, null, 'Mobile number must be exactly 10 digits'));
       }
 
-      // Check duplicate mobile for other patients
-      const dupCheck = await client.query(
-        `SELECT patient_id FROM patients WHERE mobile_number = $1 AND patient_id != $2`,
-        [numericMobile, patientId]
-      );
-      if (dupCheck.rows.length > 0) {
-        await client.query('ROLLBACK');
-        return res.status(400).json(formatResponse(false, null, `Mobile number ${numericMobile} already belongs to another patient`));
-      }
       cleanMobile = numericMobile;
     }
 
@@ -1950,9 +1953,26 @@ async function getActiveDoctors(req, res) {
 }
 
 // 3.10 Appointments
+let appointmentTypeVarcharEnsured = false;
+async function ensureAppointmentTypeVarchar(client = db) {
+  if (appointmentTypeVarcharEnsured) return;
+  const colCheck = await client.query(`
+    SELECT data_type FROM information_schema.columns
+    WHERE table_name = 'appointments' AND column_name = 'appointment_type'
+  `);
+  if (colCheck.rows[0]?.data_type === 'USER-DEFINED') {
+    await client.query(`
+      ALTER TABLE appointments
+      ALTER COLUMN appointment_type TYPE VARCHAR(100) USING appointment_type::text
+    `);
+  }
+  appointmentTypeVarcharEnsured = true;
+}
+
 async function createAppointment(req, res) {
   const client = await db.pool.connect();
   try {
+    await ensureAppointmentTypeVarchar(client);
     await client.query('BEGIN');
     const {
       patient_id,

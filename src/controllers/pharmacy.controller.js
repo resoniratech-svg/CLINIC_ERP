@@ -1494,7 +1494,7 @@ async function getMedicines(req, res) {
     if (rawSearch && rawSearch !== '%') {
       const esc = escapeLike(rawSearch);
       params.push(`%${esc}%`);
-      query += ` AND (mm.medicine_name ILIKE $${params.length} OR mm.generic_name ILIKE $${params.length} OR mm.serial_number ILIKE $${params.length} OR mm.strength ILIKE $${params.length})`;
+      query += ` AND (mm.medicine_name ILIKE $${params.length} OR mm.generic_name ILIKE $${params.length} OR mm.serial_number ILIKE $${params.length} OR mm.strength ILIKE $${params.length} OR mm.manufacturer ILIKE $${params.length})`;
 
       const exactIdx = params.length + 1;
       params.push(rawSearch);
@@ -2715,7 +2715,7 @@ async function getStock(req, res) {
     const branchId = req.user.branch_id || 1;
 
     let query = `
-      SELECT ms.*, mm.medicine_name, mm.generic_name, mm.strength, mm.unit, mm.reorder_level, mm.category
+      SELECT ms.*, mm.medicine_name, mm.generic_name, mm.strength, mm.unit, mm.reorder_level, mm.category, mm.manufacturer
       FROM medicine_stock ms
       JOIN medicine_master mm ON ms.medicine_id = mm.id
       WHERE ms.branch_id = $1 AND mm.status != 'deleted'
@@ -2732,7 +2732,7 @@ async function getStock(req, res) {
 
     if (search && search.trim() !== '') {
       params.push(`%${search.trim()}%`);
-      query += ` AND (mm.medicine_name ILIKE $${params.length} OR mm.generic_name ILIKE $${params.length} OR ms.batch_number ILIKE $${params.length})`;
+      query += ` AND (mm.medicine_name ILIKE $${params.length} OR mm.generic_name ILIKE $${params.length} OR ms.batch_number ILIKE $${params.length} OR mm.manufacturer ILIKE $${params.length})`;
     }
 
     query += ` ORDER BY ms.expiry_date ASC`;

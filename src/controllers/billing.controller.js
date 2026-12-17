@@ -387,12 +387,18 @@ async function downloadReceiptPdf(req, res) {
                br.phone_number as branch_phone,
                br.email as branch_email,
                COALESCE(rec_u.full_name, rec_u.username) as created_by_name,
-               cp.coupon_code
+               cp.coupon_code,
+               CASE
+                 WHEN pkg.to_date IS NOT NULL THEN
+                   GREATEST(COALESCE(pkg.from_date, pkg.to_date), (pkg.to_date - INTERVAL '5 days')::date)
+                 ELSE NULL
+               END as renewal_date
         FROM bills b
         JOIN patients p ON b.patient_id = p.patient_id
         LEFT JOIN branches br ON COALESCE(b.branch_id, p.branch_id, 1) = br.branch_id
         LEFT JOIN users rec_u ON b.created_by = rec_u.user_id
         LEFT JOIN coupons cp ON b.coupon_id = cp.id
+        LEFT JOIN packages pkg ON b.package_id = pkg.package_id
         WHERE ($1::int IS NOT NULL AND b.bill_id = $1::int)
            OR b.bill_number = $2
         LIMIT 1
@@ -542,6 +548,13 @@ async function downloadReceiptPdf(req, res) {
       age: billRow.patient_age,
       gender: billRow.patient_gender,
       patientMobile: billRow.patient_mobile,
+      renewalDate: billRow.renewal_date
+        ? new Date(billRow.renewal_date).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric'
+          })
+        : null,
       feeLabel: isConsult
         ? (isFreeConsult ? 'Consultation Fee (Free Consultation):' : 'Consultation Fee:')
         : 'Treatment Fee:',

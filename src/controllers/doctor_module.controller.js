@@ -452,9 +452,50 @@ async function getPatientOverview(req, res) {
       JOIN users u ON d.user_id = u.user_id
       JOIN prescription_items pi ON pr.id = pi.prescription_id
       JOIN medicine_master mm ON pi.medicine_id = mm.id
-      WHERE pr.patient_id = $1
+      WHERE pr.patient_id = $1 AND pr.package_id IS NULL
       GROUP BY pr.id, pr.consultation_id, pr.created_at, u.full_name
       ORDER BY pr.created_at DESC LIMIT 50
+    `, [patientId]);
+
+    // PRO Package Prescriptions (with Given Date, Renewal Date = to_date - 5 days, and edited medicines)
+    const pkgPrescRes = await db.query(`
+      SELECT pkg.package_id,
+             pkg.package_name,
+             pkg.package_type,
+             pkg.status,
+             pkg.from_date as given_date,
+             pkg.to_date as end_date,
+             CASE
+               WHEN pkg.to_date IS NOT NULL THEN
+                 GREATEST(COALESCE(pkg.from_date, pkg.to_date), (pkg.to_date - INTERVAL '5 days')::date)
+               ELSE NULL
+             END as renewal_date,
+             pkg.updated_at,
+             COALESCE(pro_u.full_name, 'PRO') as pro_name,
+             pr.id as prescription_id,
+             COALESCE(
+               json_agg(
+                 json_build_object(
+                   'medicine_name', mm.medicine_name,
+                   'dosage', pi.dosage,
+                   'frequency', pi.frequency,
+                   'duration_days', pi.duration_days,
+                   'route', pi.route,
+                   'quantity', pi.quantity
+                 ) ORDER BY pi.id ASC
+               ) FILTER (WHERE pi.id IS NOT NULL),
+               '[]'::json
+             ) as medicines
+      FROM packages pkg
+      LEFT JOIN users pro_u ON pkg.created_by = pro_u.user_id
+      JOIN prescriptions pr ON pr.package_id = pkg.package_id OR pkg.prescription_id = pr.id
+      LEFT JOIN prescription_items pi ON pr.id = pi.prescription_id
+      LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
+      WHERE pkg.patient_id = $1
+      GROUP BY pkg.package_id, pkg.package_name, pkg.package_type, pkg.status,
+               pkg.from_date, pkg.to_date, pkg.updated_at, pro_u.full_name, pr.id
+      ORDER BY pkg.package_id DESC
+      LIMIT 20
     `, [patientId]);
 
     // Previous Treatment Plans
@@ -474,6 +515,7 @@ async function getPatientOverview(req, res) {
       patient,
       previous_consultations: sanitizedConsultations,
       previous_prescriptions: prescRes.rows,
+      package_prescriptions: pkgPrescRes.rows,
       previous_treatments: treatRes.rows
     }, 'Patient overview retrieved successfully'));
 
@@ -2365,14 +2407,6 @@ async function updatePatient(req, res) {
         return res.status(400).json(formatResponse(false, null, 'Mobile number must be a valid 10-digit number'));
       }
 
-      const dupCheck = await client.query(
-        `SELECT patient_id FROM patients WHERE mobile_number = $1 AND patient_id != $2`,
-        [numericMobile, patientId]
-      );
-      if (dupCheck.rows.length > 0) {
-        await client.query('ROLLBACK');
-        return res.status(400).json(formatResponse(false, null, `Mobile number ${numericMobile} already belongs to another patient`));
-      }
       cleanMobile = numericMobile;
     }
 

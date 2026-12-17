@@ -4757,7 +4757,7 @@ async function evaluatePROChecklist(patientId) {
     latestBillDue = Math.max(0, roundMoney(parseFloat(latestBill.final_amount || 0) - latestBillPaid));
   }
 
-  const paymentOrDueRecorded = Boolean(billingCompleted && (netPaid > 0 || hasFormalDueRow));
+  const paymentOrDueRecorded = Boolean(billingCompleted && (netPaid > 0 || hasFormalDueRow || totalBilled === 0));
 
   let paymentStatus = 'unbilled';
   if (billingCompleted) {
@@ -5052,7 +5052,15 @@ async function getBillDetails(req, res) {
              COALESCE(doc_u.full_name, 'Doctor') as doctor_name,
              d.specialization as doctor_specialization,
              COALESCE(rec_u.full_name, rec_u.username, 'PRO Desk') as created_by_name,
-             rec_u.employee_id as created_by_employee_id
+             rec_u.employee_id as created_by_employee_id,
+             pkg.from_date as package_from_date,
+             pkg.to_date as package_to_date,
+             pkg.duration_days as package_duration_days,
+             CASE
+               WHEN pkg.to_date IS NOT NULL THEN
+                 GREATEST(COALESCE(pkg.from_date, pkg.to_date), (pkg.to_date - INTERVAL '5 days')::date)
+               ELSE NULL
+             END as renewal_date
       FROM bills b
       JOIN patients p ON b.patient_id = p.patient_id
       LEFT JOIN branches br ON COALESCE(b.branch_id, p.branch_id, 1) = br.branch_id
@@ -5060,6 +5068,7 @@ async function getBillDetails(req, res) {
       LEFT JOIN doctors d ON b.doctor_id = d.doctor_id
       LEFT JOIN users doc_u ON d.user_id = doc_u.user_id
       LEFT JOIN users rec_u ON b.created_by = rec_u.user_id
+      LEFT JOIN packages pkg ON b.package_id = pkg.package_id
       WHERE b.bill_id = $1
     `, [billId]);
 

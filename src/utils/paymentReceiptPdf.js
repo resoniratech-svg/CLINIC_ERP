@@ -222,6 +222,11 @@ function buildPaymentReceiptPdfBuffer(receipt) {
       y = doc.y + 4;
     }
 
+    if (receipt.renewalDate) {
+      doc.text(`Renewal Date: ${safeStr(receipt.renewalDate, '')}`, left, y, { width: contentWidth });
+      y = doc.y + 4;
+    }
+
     // 4. PAYMENT DETAILS
     y += 8;
     const feeLabel = safeStr(receipt.feeLabel, 'Treatment Fee:');
