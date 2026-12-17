@@ -488,7 +488,7 @@ async function getPatientOverview(req, res) {
              ) as medicines
       FROM packages pkg
       LEFT JOIN users pro_u ON pkg.created_by = pro_u.user_id
-      JOIN prescriptions pr ON pr.package_id = pkg.package_id OR pkg.prescription_id = pr.id
+      LEFT JOIN prescriptions pr ON pr.package_id = pkg.package_id OR pkg.prescription_id = pr.id
       LEFT JOIN prescription_items pi ON pr.id = pi.prescription_id
       LEFT JOIN medicine_master mm ON pi.medicine_id = mm.id
       WHERE pkg.patient_id = $1
