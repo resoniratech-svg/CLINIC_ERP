@@ -938,16 +938,28 @@ export const PROPatientOverviewPage = () => {
                       <ExternalLink className="w-3 h-3 text-[#1565C0]" />
                     </Link>
                   )}
-                  <button
-                    onClick={handleGenerateBill}
-                    disabled={!anySelected}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs shadow-xs transition cursor-pointer shrink-0 ${
-                      anySelected ? 'btn-brand-gradient text-white' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                    }`}
-                  >
-                    <Receipt className="w-3.5 h-3.5" />
-                    <span>Generate Bill →</span>
-                  </button>
+                  {totalItems === 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleGenerateBill}
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs shadow-xs transition cursor-pointer shrink-0 btn-brand-gradient text-white"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Package</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleGenerateBill}
+                      disabled={!anySelected}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs shadow-xs transition cursor-pointer shrink-0 ${
+                        anySelected ? 'btn-brand-gradient text-white' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      }`}
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>Generate Bill with Package →</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -968,9 +980,17 @@ export const PROPatientOverviewPage = () => {
 
               {/* Unified flat item list — ALL items always visible, selection state controls check only */}
               {totalItems === 0 ? (
-                <div className="p-10 text-center">
-                  <Pill className="w-8 h-8 text-slate-200 mx-auto mb-2" />
+                <div className="p-10 text-center space-y-3">
+                  <Pill className="w-8 h-8 text-slate-200 mx-auto" />
                   <p className="text-xs text-slate-400 font-medium">No prescription medicines or treatment plans recorded for this patient.</p>
+                  <button
+                    type="button"
+                    onClick={handleGenerateBill}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-bold text-xs shadow-xs transition cursor-pointer btn-brand-gradient text-white"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Package</span>
+                  </button>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
