@@ -315,6 +315,22 @@ async function buildPatientVisitScope(patientId, requestedAppointmentId = null) 
   });
 
   const currentBucket = activeApptId ? visitMap.get(Number(activeApptId)) : null;
+  const currentHasPackageBill = Boolean(
+    currentBucket &&
+    currentBucket.packages.length > 0 &&
+    currentBucket.bills.length > 0
+  );
+  if (currentHasPackageBill && currentBucket.prescription?.items) {
+    currentBucket.prescription = {
+      ...currentBucket.prescription,
+      items: currentBucket.prescription.items.map(it => ({
+        ...it,
+        is_billed: true,
+        covered_by_package: true
+      }))
+    };
+  }
+
   const currentVisit = currentBucket
     ? {
         appointment_id: currentBucket.appointment.appointment_id,
