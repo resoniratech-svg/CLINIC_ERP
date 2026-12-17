@@ -302,9 +302,6 @@ export const PROPatientOverviewPage = () => {
     const checklistFlags = checklist?.checklist || {};
     const pendingGateLabels = [
       !checklistFlags.doctor_consultation_completed && 'Doctor Consultation Completed',
-      !checklistFlags.diagnosis_reviewed && 'Clinical Diagnosis Reviewed',
-      !checklistFlags.prescription_reviewed && 'Prescription Item Details Reviewed',
-      !checklistFlags.treatment_package_confirmed && 'Treatment Plan Details Confirmed',
       !checklistFlags.billing_completed && 'Treatment / Package Invoice Generated',
       !checklistFlags.payment_or_due_recorded && 'Payment or Outstanding Due Recorded'
     ].filter(Boolean);
@@ -829,7 +826,11 @@ export const PROPatientOverviewPage = () => {
               sourceType: 'prescription',
               sourceId: item.id,
               name: displayName,
-              badgeLabel: item.is_billed ? 'Prescription · Billed' : 'Prescription',
+              badgeLabel: item.covered_by_package
+                ? 'Prescription · Covered by Package'
+                : item.is_billed
+                  ? 'Prescription · Billed'
+                  : 'Prescription',
               badgeClass: item.is_billed ? 'bg-slate-100 text-slate-500 border-slate-200' : 'bg-blue-50 text-[#1565C0] border-blue-100',
               isBilled: Boolean(item.is_billed),
               data: item,
