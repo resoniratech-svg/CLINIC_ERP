@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const proController = require('../controllers/pro_module.controller');
 const cashController = require('../controllers/cash.controller');
+const receptionistController = require('../controllers/receptionist.controller');
 const { authenticateToken } = require('../middleware/auth');
 const { authorizeRoles } = require('../middleware/rbac');
 
@@ -67,6 +68,9 @@ router.get('/refunds/:id', proController.getRefundById);
 router.post('/refunds/:id', proController.refundPayment);
 
 // 9. CRM / Calling & Renewals & Dues & ACQ & OC/NR
+router.get('/crm/my-calls', receptionistController.getCallRecords);
+router.post('/crm/my-calls', receptionistController.logCallRecord);
+router.get('/crm/patients/search', receptionistController.searchPatients);
 router.post('/calls', proController.createCall);
 router.get('/calls', proController.getTodayCalls);
 
