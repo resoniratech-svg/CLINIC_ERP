@@ -222,6 +222,7 @@ export const PROPatientOverviewPage = () => {
   // Search state when no paramPatientId
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState([]);
   const [queuePatients, setQueuePatients] = useState([]);
 
   // Prescription & Treatment Plan billing selection state
@@ -245,6 +246,34 @@ export const PROPatientOverviewPage = () => {
       }).catch(() => {});
     }
   }, [paramPatientId]);
+
+  useEffect(() => {
+    if (paramPatientId) return;
+    const term = searchQuery.trim();
+    if (!term) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      proApi.searchPatients({ search: term, limit: 15 })
+        .then(res => {
+          if (!cancelled && res.success) setSearchResults(res.data || []);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [paramPatientId, searchQuery]);
 
   const loadOverview = useCallback(async (pid) => {
     if (!pid) return;
@@ -346,28 +375,67 @@ export const PROPatientOverviewPage = () => {
             <span>Select Patient for 360° Overview</span>
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Choose a patient from the active PRO queue or enter Patient ID below
+            Choose a patient from the active PRO queue or search by Name, Mobile, Reg ID, or Patient ID
           </p>
 
-          <div className="mt-4 flex gap-2 max-w-md">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const term = searchQuery.trim();
+              if (!term) return;
+              if (searchResults.length === 1) {
+                navigate(`/pro/patients/${searchResults[0].patient_id}`);
+              } else if (/^\d+$/.test(term) && searchResults.length === 0) {
+                navigate(`/pro/patients/${term}`);
+              } else if (searchResults.length > 0) {
+                navigate(`/pro/patients/${searchResults[0].patient_id}`);
+              }
+            }}
+            className="mt-4 flex gap-2 max-w-lg"
+          >
             <input
-              type="number"
-              placeholder="Enter numeric Patient ID (e.g. 1)..."
+              type="text"
+              placeholder="Search by Name, Mobile, Reg ID (e.g. REG-00009), or ID..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-[#1565C0] outline-none"
             />
             <button
-              onClick={() => {
-                if (searchQuery.trim()) {
-                  navigate(`/pro/patients/${searchQuery.trim()}`);
-                }
-              }}
+              type="submit"
               className="px-4 py-2 btn-brand-gradient text-white font-bold text-xs rounded-xl transition cursor-pointer"
             >
               Open Overview
             </button>
-          </div>
+          </form>
+
+          {searchQuery.trim() && (
+            <div className="mt-4 pt-4 border-t border-slate-100">
+              <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2.5">
+                {searching ? 'Searching patients...' : `Matching Patients (${searchResults.length})`}
+              </div>
+              {!searching && searchResults.length === 0 ? (
+                <p className="text-xs text-slate-400">No patients found matching &ldquo;{searchQuery.trim()}&rdquo;.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {searchResults.map(pt => (
+                    <div
+                      key={pt.patient_id}
+                      onClick={() => navigate(`/pro/patients/${pt.patient_id}`)}
+                      className="p-3 rounded-xl border border-slate-200/80 hover:border-[#1565C0] hover:bg-blue-50/20 cursor-pointer transition flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">{pt.patient_name || pt.full_name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                          {pt.registration_id || `#${pt.patient_id}`} • {pt.mobile_number || 'No mobile'}
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Current Active Queue Patients */}
@@ -510,6 +578,42 @@ export const PROPatientOverviewPage = () => {
     return item.medicine_id ? `Medicine #${item.medicine_id}` : 'Medicine';
   };
 
+  const openEnrollPackageModal = () => {
+    const rxList = Array.isArray(prescription?.items) ? prescription.items : (Array.isArray(currentVisit?.prescription?.items) ? currentVisit.prescription.items : []);
+    const selectedRx = rxList.filter(item => !item.is_billed && (selectedBillingIds.size === 0 || selectedBillingIds.has(`rx-${item.id}`)));
+    const seenMedIds = new Set();
+    const prefilledMeds = [];
+    for (const item of selectedRx) {
+      const medId = item.medicine_id;
+      if (!medId || seenMedIds.has(medId)) continue;
+      seenMedIds.add(medId);
+      const edits = billingItemEdits[`rx-${item.id}`] || {};
+      prefilledMeds.push({
+        medicine_id: medId,
+        medicine_name: edits.medicine_name || getMedicineName(item),
+        generic_name: item.generic_name || '',
+        strength: item.strength || '',
+        dosage: edits.dosage ?? item.dosage ?? '1 tab',
+        frequency: edits.frequency ?? item.frequency ?? '1 time/day',
+        duration_days: edits.duration_days ?? item.duration_days ?? 1,
+        quantity: edits.quantity ?? item.quantity ?? 1,
+        route: item.route || 'oral',
+      });
+    }
+    setEnrollPkgForm({
+      package_name: '',
+      package_type: 'monthly',
+      from_date: new Date().toISOString().split('T')[0],
+      to_date: '',
+      package_amount: '',
+      discount_amount: '0',
+      remarks: '',
+    });
+    setEnrollPkgMeds(prefilledMeds);
+    setEnrollPkgMedToAdd(null);
+    setShowEnrollPkgModal(true);
+  };
+
   // One-time initialize billing state when opening the tab for the first time for this patient
   // Does NOT re-run on subsequent tab clicks — preserves user's checkbox selections
   const initBillingReviewOnce = () => {
@@ -599,12 +703,13 @@ export const PROPatientOverviewPage = () => {
                 <span>View Invoice</span>
               </button>
             )}
-            <Link
-              to={buildPrefilledCreateBillUrl('checklist')}
-              className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-xl font-bold text-xs transition border border-blue-200/60"
+            <button
+              type="button"
+              onClick={openEnrollPackageModal}
+              className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-xl font-bold text-xs transition border border-blue-200/60 cursor-pointer"
             >
-              Create Bill
-            </Link>
+              Enroll Package &amp; Bill
+            </button>
             <button
               onClick={handleCompletePRO}
               disabled={completing}
@@ -1288,13 +1393,14 @@ export const PROPatientOverviewPage = () => {
                   Generate invoices &amp; record payments for Doctor-prescribed treatments and clinical procedures.
                 </p>
               </div>
-              <Link
-                to={buildPrefilledCreateBillUrl('financials')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 btn-brand-gradient rounded-xl text-xs font-bold text-white transition shadow-xs shrink-0 self-start sm:self-auto"
+              <button
+                type="button"
+                onClick={openEnrollPackageModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 btn-brand-gradient rounded-xl text-xs font-bold text-white transition shadow-xs shrink-0 self-start sm:self-auto cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>New Treatment Bill</span>
-              </Link>
+                <span>Enroll Package / Bill</span>
+              </button>
             </div>
 
             {proBills.length > 0 && (
@@ -1353,12 +1459,13 @@ export const PROPatientOverviewPage = () => {
                             <div className="font-bold text-slate-900">{tp.treatment_name}</div>
                             <div className="text-[10px] text-slate-500">Duration: {tp.duration || 'N/A'} {tp.duration_unit || 'days'}</div>
                           </div>
-                          <Link
-                            to={`/pro/billing/new?${singleParams.toString()}`}
-                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-lg text-[11px] font-bold transition border border-blue-200 shrink-0"
+                          <button
+                            type="button"
+                            onClick={openEnrollPackageModal}
+                            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-lg text-[11px] font-bold transition border border-blue-200 shrink-0 cursor-pointer"
                           >
-                            + Bill Treatment
-                          </Link>
+                            + Bill / Package
+                          </button>
                         </div>
                       );
                     })}
@@ -1388,6 +1495,7 @@ export const PROPatientOverviewPage = () => {
                       <tr>
                         <th className="py-2.5 px-3">Bill Number</th>
                         <th className="py-2.5 px-3">Category</th>
+                        <th className="py-2.5 px-3">Package Name</th>
                         <th className="py-2.5 px-3 text-right">Total</th>
                         <th className="py-2.5 px-3 text-right">Paid</th>
                         <th className="py-2.5 px-3 text-right">Due Balance</th>
@@ -1409,6 +1517,9 @@ export const PROPatientOverviewPage = () => {
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
                                 {b.bill_type}
                               </span>
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-slate-800">
+                              {b.package_name || crm?.packages?.find(p => p.package_id === b.package_id)?.package_name || '—'}
                             </td>
                             <td className="py-3 px-3 text-right font-mono font-bold text-slate-800">{formatCurrency(total)}</td>
                             <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700">{formatCurrency(paid)}</td>
@@ -1479,62 +1590,99 @@ export const PROPatientOverviewPage = () => {
                   </span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Consultation fees are collected at Reception during patient check-in. These records are read-only for PRO.
+                  Settled package/treatment invoices and Reception consultation fee records (read-only reference).
                 </p>
               </div>
             </div>
 
             {(() => {
-              const consultBills = (financials?.bills || []).filter(b => b.bill_type === 'consultation');
-              if (consultBills.length === 0) {
+              const historicalInvoices = (financials?.bills || []).filter(b => {
+                if (b.bill_type === 'consultation') return true;
+                const total = parseFloat(b.final_amount || 0);
+                const paid = parseFloat(b.paid_amount || 0);
+                return (total - paid <= 0.01 || b.payment_status === 'paid') && b.status !== 'cancelled' && b.status !== 'refunded';
+              });
+              if (historicalInvoices.length === 0) {
                 return (
-                  <p className="text-xs text-slate-400 py-3 text-center">No consultation or receptionist invoices recorded.</p>
+                  <p className="text-xs text-slate-400 py-3 text-center">No completed or historical invoices recorded.</p>
                 );
               }
 
               return (
-                <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
-                  {consultBills.map(b => (
-                    <div key={b.bill_id} className="p-3.5 flex items-center justify-between flex-wrap gap-3 text-xs bg-slate-50/40 hover:bg-slate-50 transition">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-slate-900">{b.bill_number}</span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 uppercase">
-                            Consultation Fee
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase flex items-center gap-1">
-                            <CheckCircle className="w-3 h-3 text-emerald-600" />
-                            <span>{parseFloat(b.final_amount || 0) === 0 ? 'Free Consultation' : 'Paid at Reception'}</span>
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Handled by: <strong className="text-slate-700">{b.created_by_name || 'Receptionist'}</strong> ({b.created_by_role || 'receptionist'})
-                          {b.created_at && ` • ${new Date(b.created_at).toLocaleDateString()}`}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <div className="text-right mr-2">
-                          <span className="text-[10px] uppercase font-bold text-slate-400 block">Settled Amount</span>
-                          <span className="font-mono font-black text-slate-900 text-sm">{formatCurrency(b.final_amount)}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedInvoiceId(b.bill_id);
-                            setShowInvoiceModal(true);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer border border-slate-200"
-                        >
-                          <Receipt className="w-3 h-3 text-[#1565C0]" />
-                          <span>View Invoice</span>
-                        </button>
-                        <div className="px-3 py-1 bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold border border-slate-200/80">
-                          Reception (Read-Only)
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                <div className="border border-slate-100 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-slate-50/80 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      <tr>
+                        <th className="py-2.5 px-3">Invoice #</th>
+                        <th className="py-2.5 px-3">Category</th>
+                        <th className="py-2.5 px-3">Package Name</th>
+                        <th className="py-2.5 px-3">Handled By / Date</th>
+                        <th className="py-2.5 px-3 text-right">Settled Amount</th>
+                        <th className="py-2.5 px-3 text-center">Status</th>
+                        <th className="py-2.5 px-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {historicalInvoices.map(b => {
+                        const isConsult = b.bill_type === 'consultation';
+                        const pkgName = b.package_name || crm?.packages?.find(p => p.package_id === b.package_id)?.package_name;
+                        return (
+                          <tr key={`hist-${b.bill_id}`} className="bg-slate-50/30 hover:bg-slate-50 transition">
+                            <td className="py-3 px-3 font-mono font-bold text-slate-900">{b.bill_number}</td>
+                            <td className="py-3 px-3">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                                isConsult
+                                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                  : 'bg-blue-50 text-blue-700 border-blue-200'
+                              }`}>
+                                {isConsult ? 'Consultation Fee' : b.bill_type}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-slate-800">
+                              {pkgName || '—'}
+                            </td>
+                            <td className="py-3 px-3 text-[11px] text-slate-500">
+                              <strong className="text-slate-700">{b.created_by_name || (isConsult ? 'Receptionist' : 'PRO')}</strong> ({b.created_by_role || (isConsult ? 'receptionist' : 'pro')})
+                              {b.created_at && ` • ${new Date(b.created_at).toLocaleDateString()}`}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
+                              {formatCurrency(b.final_amount)}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
+                                <CheckCircle className="w-3 h-3 text-emerald-600" />
+                                <span>
+                                  {isConsult
+                                    ? (parseFloat(b.final_amount || 0) === 0 ? 'Free Consultation' : 'Paid at Reception')
+                                    : 'Paid'}
+                                </span>
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedInvoiceId(b.bill_id);
+                                    setShowInvoiceModal(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition cursor-pointer border border-slate-200"
+                                >
+                                  <Receipt className="w-3 h-3 text-[#1565C0]" />
+                                  <span>View Invoice</span>
+                                </button>
+                                {isConsult && (
+                                  <span className="px-2 py-1 bg-slate-100 text-slate-600 rounded-lg text-[10px] font-semibold border border-slate-200/80">
+                                    Read-Only
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               );
             })()}
@@ -1690,6 +1838,149 @@ export const PROPatientOverviewPage = () => {
               </p>
             </div>
           </div>
+
+          {/* Complete Summary & Dated History (matching Receptionist Complete History) */}
+          {(() => {
+            const histConsults = overview?.history?.consultations || [];
+            const histAppts = overview?.history?.appointments || [];
+            const histPackages = overview?.history?.packages || crm?.packages || [];
+            const histPayments = (financials?.payments || []).filter(p => p.status === 'success');
+            const totalAllPaid = roundMoney(histPayments.reduce((s, p) => s + parseFloat(p.amount || 0), 0)) || computedTotalPaid;
+
+            return (
+              <div className="space-y-4">
+                {/* 4 Summary Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200/80">
+                    <span className="text-[10px] font-bold uppercase text-blue-700 block">Total Consultations</span>
+                    <span className="text-xl font-black text-blue-950 font-mono mt-0.5 block">
+                      {histConsults.length || histAppts.length}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80">
+                    <span className="text-[10px] font-bold uppercase text-indigo-700 block">Enrolled Packages</span>
+                    <span className="text-xl font-black text-indigo-950 font-mono mt-0.5 block">
+                      {histPackages.length}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Total Paid</span>
+                    <span className="text-xl font-black text-emerald-900 font-mono mt-0.5 block">
+                      {formatCurrency(totalAllPaid)}
+                    </span>
+                  </div>
+                  <div className={`p-3.5 rounded-2xl border ${totalOutstandingDue > 0.01 ? 'bg-red-50/80 border-red-200' : 'bg-slate-50 border-slate-200'}`}>
+                    <span className={`text-[10px] font-bold uppercase block ${totalOutstandingDue > 0.01 ? 'text-red-700' : 'text-slate-500'}`}>Total Due</span>
+                    <span className={`text-xl font-black font-mono mt-0.5 block ${totalOutstandingDue > 0.01 ? 'text-red-700' : 'text-slate-800'}`}>
+                      {formatCurrency(totalOutstandingDue)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Enrolled Packages & Renewal Dates */}
+                <div className="border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
+                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                    Enrolled Packages &amp; Renewal Dates ({histPackages.length})
+                  </h3>
+                  {histPackages.length === 0 ? (
+                    <p className="text-xs text-slate-400">No packages enrolled yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                      {histPackages.map(pkg => (
+                        <div key={pkg.package_id} className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-slate-900">{pkg.package_name}</div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              Start: <span className="font-mono">{pkg.from_date ? String(pkg.from_date).slice(0, 10) : '—'}</span>
+                              {' • '}
+                              <span className="text-indigo-700 font-bold">
+                                Renewal: <span className="font-mono">{pkg.to_date ? String(pkg.to_date).slice(0, 10) : '—'}</span>
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono font-bold text-slate-900">{formatCurrency(pkg.final_amount)}</div>
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold capitalize mt-0.5 ${
+                              pkg.status === 'active'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : pkg.status === 'expired'
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}>
+                              {pkg.status}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Doctor Consultations & Payments History */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
+                    <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                      Doctor Consultations ({histConsults.length || histAppts.length})
+                    </h3>
+                    {(histConsults.length > 0 ? histConsults : histAppts).length === 0 ? (
+                      <p className="text-xs text-slate-400">No consultations recorded.</p>
+                    ) : (
+                      <div className="space-y-2 max-h-56 overflow-y-auto">
+                        {(histConsults.length > 0 ? histConsults : histAppts).map((item, idx) => {
+                          const dt = item.consultation_date || item.appointment_date || item.created_at;
+                          return (
+                            <div key={item.consultation_id || item.appointment_id || idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                              <div>
+                                <div className="font-bold text-slate-900">
+                                  {item.doctor_name ? `Dr. ${item.doctor_name}` : 'Doctor Consultation'}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {dt ? new Date(dt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                                  {item.chief_complaint ? ` • ${item.chief_complaint}` : ''}
+                                </div>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize shrink-0">
+                                {item.consultation_status || item.status || 'completed'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
+                    <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                      Payments History ({histPayments.length})
+                    </h3>
+                    {histPayments.length === 0 ? (
+                      <p className="text-xs text-slate-400">No payments recorded yet.</p>
+                    ) : (
+                      <div className="space-y-2 max-h-56 overflow-y-auto">
+                        {histPayments.map(p => (
+                          <div key={p.payment_id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                            <div>
+                              <div className="font-mono font-bold text-slate-900">
+                                REC-{p.payment_id} • {p.bill_number || `Bill #${p.bill_id}`}
+                              </div>
+                              <div className="text-[10px] text-slate-500 uppercase">
+                                {p.payment_date ? new Date(p.payment_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                                {' • '}
+                                {p.payment_method?.replace('_', ' ')}
+                              </div>
+                            </div>
+                            <span className="font-mono font-black text-emerald-700 shrink-0">
+                              {formatCurrency(p.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Stepper Pipeline */}
           <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/70">
@@ -1911,15 +2202,30 @@ export const PROPatientOverviewPage = () => {
                 <p className="text-slate-400 text-[11px]">No call records.</p>
               ) : (
                 <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                  {crm.calls.map(c => (
-                    <div key={c.call_id} className="p-2 bg-slate-50 rounded-lg text-[11px]">
-                      <div className="flex justify-between font-bold">
-                        <span className="capitalize">{c.interaction_type} • {c.call_purpose?.replace('_', ' ')}</span>
-                        <span className="text-blue-700 capitalize">{c.call_status?.replace('_', ' ')}</span>
+                  {crm.calls.map(c => {
+                    const callDt = c.call_date || c.created_at;
+                    return (
+                      <div key={c.call_id} className="p-2 bg-slate-50 rounded-lg text-[11px]">
+                        <div className="flex justify-between font-bold">
+                          <span className="capitalize">{c.interaction_type} • {c.call_purpose?.replace('_', ' ')}</span>
+                          <span className="text-blue-700 capitalize">{c.call_status?.replace('_', ' ')}</span>
+                        </div>
+                        {callDt && (
+                          <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+                            {new Date(callDt).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: true,
+                            })}
+                          </div>
+                        )}
+                        {c.remarks && <p className="text-slate-500 mt-0.5">{c.remarks}</p>}
                       </div>
-                      {c.remarks && <p className="text-slate-500 mt-0.5">{c.remarks}</p>}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1995,26 +2301,24 @@ export const PROPatientOverviewPage = () => {
               })();
 
               const handlePendingInvoiceClick = () => {
-                navigate(buildPrefilledCreateBillUrl('checklist'));
+                openEnrollPackageModal();
               };
 
               const handlePendingPaymentClick = () => {
                 if (!billingDone && proBills.length === 0) {
                   showToast('Generate the treatment/package invoice first', 'warning');
-                  navigate(buildPrefilledCreateBillUrl('checklist'));
+                  openEnrollPackageModal();
                   return;
                 }
                 const targetBill = proBills.find(b => safeSubtract(b.final_amount, b.paid_amount) > 0.01) || latestBill;
                 const billIdToPay = targetBill?.bill_id || checklist?.metadata?.bill_id;
                 if (!billIdToPay) {
                   showToast('Generate the treatment/package invoice first', 'warning');
-                  navigate(buildPrefilledCreateBillUrl('checklist'));
+                  openEnrollPackageModal();
                   return;
                 }
-                const targetPaid = parseFloat(targetBill?.paid_amount || 0);
-                const billingSegment = targetPaid > 0 ? 'partial-due' : 'pending';
-                const returnTo = encodeURIComponent(`/pro/patients/${patient.patient_id}?tab=checklist`);
-                navigate(`/pro/billing/${billingSegment}?bill_id=${billIdToPay}&returnTo=${returnTo}`);
+                setPaymentModalBill(targetBill || { bill_id: billIdToPay });
+                setShowPaymentModal(true);
               };
 
               const rows = [

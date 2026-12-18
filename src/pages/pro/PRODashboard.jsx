@@ -164,7 +164,7 @@ export const PRODashboard = () => {
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Link
-            to="/pro/billing/pending"
+            to="/pro/payments/due-collection"
             className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-[#D32F2F] transition"
           >
             <div className="flex items-center justify-between">
@@ -336,10 +336,10 @@ export const PRODashboard = () => {
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
             <Link
-              to="/pro/billing/new"
+              to="/pro/packages"
               className="flex items-center justify-between px-3.5 py-2.5 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-bold transition"
             >
-              <span>3. Create New Bill</span>
+              <span>3. Packages / Plans</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
             <Link

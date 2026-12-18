@@ -19,7 +19,10 @@ import {
   XCircle,
   History,
   Edit2,
-  Pill
+  Pill,
+  Package,
+  Receipt,
+  CreditCard
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { EditPatientModal } from '../../components/common/EditPatientModal';
@@ -352,11 +355,35 @@ export const PatientOverviewModal = ({ isOpen, onClose, patientId, onActionTrigg
             </div>
           </div>
 
+          {/* Complete History Summary Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 rounded-2xl bg-blue-50/60 border border-blue-200">
+              <span className="text-[10px] font-bold uppercase text-blue-700 block">Doctor Consultations</span>
+              <span className="text-lg font-black text-blue-900">{data.consultation_count ?? visits.length}</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200">
+              <span className="text-[10px] font-bold uppercase text-indigo-700 block">PRO Packages</span>
+              <span className="text-lg font-black text-indigo-900">{data.packages?.length || 0}</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200">
+              <span className="text-[10px] font-bold uppercase text-emerald-700 block">Total Paid</span>
+              <span className="text-lg font-black text-emerald-800 font-mono">
+                ₹{Number(data.financial_summary?.total_paid || 0).toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className="p-3 rounded-2xl bg-red-50/60 border border-red-200">
+              <span className="text-[10px] font-bold uppercase text-red-700 block">Total Due</span>
+              <span className="text-lg font-black text-red-700 font-mono">
+                ₹{Number(data.financial_summary?.total_due ?? data.due_amount ?? 0).toLocaleString('en-IN')}
+              </span>
+            </div>
+          </div>
+
           {/* Past Consultations & Visits (View-only) */}
           <div className="space-y-2">
             <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
               <History className="w-3.5 h-3.5 text-slate-500" />
-              <span>Past Clinical Visits & Prescriptions (Protected View)</span>
+              <span>Doctor Consultations History ({data.consultation_count ?? visits.length})</span>
             </h4>
 
             {visits.length === 0 ? (
@@ -364,18 +391,131 @@ export const PatientOverviewModal = ({ isOpen, onClose, patientId, onActionTrigg
                 No past visit records found for this patient.
               </div>
             ) : (
-              <div className="max-h-48 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100">
+              <div className="max-h-56 overflow-y-auto rounded-2xl border border-slate-200 divide-y divide-slate-100">
                 {visits.map((v, i) => (
-                  <div key={i} className="p-3 bg-white hover:bg-slate-50 flex items-center justify-between text-xs">
+                  <div key={i} className="p-3 bg-white hover:bg-slate-50 flex items-center justify-between gap-3 text-xs">
                     <div>
                       <span className="font-bold text-slate-900">{formatDocName(v.doctor_name)}</span>
-                      <span className="text-[11px] text-slate-400 block font-mono">
-                        {v.appointment_date || v.visit_date} • {v.appointment_type ? `${v.appointment_type} consultation` : (v.visit_type || 'Consultation')}
+                      <span className="text-[11px] text-slate-500 block font-mono">
+                        {v.appointment_date ? String(v.appointment_date).slice(0, 10) : '—'}
+                        {v.appointment_time ? ` • ${String(v.appointment_time).slice(0, 5)}` : ''}
+                        {' • '}
+                        {v.appointment_type ? `${v.appointment_type} consultation` : 'Consultation'}
                       </span>
+                      {(v.primary_diagnosis_text || v.chief_complaint) && (
+                        <span className="text-[11px] text-slate-600 block mt-0.5">
+                          {v.primary_diagnosis_text ? `Dx: ${v.primary_diagnosis_text}` : v.chief_complaint}
+                        </span>
+                      )}
                     </div>
-                    <span className="text-slate-600 italic text-[11px]">
-                      {v.specialization ? `${v.specialization} OPD` : (v.status ? `Status: ${v.status}` : 'Completed')}
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-700 shrink-0">
+                      {v.status?.replace('_', ' ') || 'Completed'}
                     </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* PRO Enrolled Packages */}
+          <div className="space-y-2">
+            <h4 className="font-bold text-indigo-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+              <Package className="w-3.5 h-3.5 text-indigo-600" />
+              <span>PRO Enrolled Packages ({data.packages?.length || 0})</span>
+            </h4>
+            {(!data.packages || data.packages.length === 0) ? (
+              <div className="p-4 text-center bg-slate-50 rounded-2xl border border-slate-100 text-slate-400 text-xs">
+                No PRO packages enrolled for this patient.
+              </div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto rounded-2xl border border-indigo-200 divide-y divide-indigo-100">
+                {data.packages.map((pkg) => (
+                  <div key={pkg.package_id} className="p-3 bg-white hover:bg-indigo-50/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-900 flex items-center gap-2">
+                        <span>{pkg.package_name}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-800">
+                          {pkg.status}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
+                        <span>Enrolled: <strong>{pkg.from_date || '—'}</strong></span>
+                        <span>End: <strong>{pkg.to_date || '—'}</strong></span>
+                        <span className="text-indigo-700">Renewal: <strong>{pkg.renewal_date || '—'}</strong></span>
+                      </div>
+                      <div className="text-[10px] text-slate-400">PRO: {pkg.pro_name || 'PRO'}</div>
+                    </div>
+                    <div className="text-right font-mono text-[11px] shrink-0 space-y-0.5">
+                      <div className="text-slate-700">Total: <strong>₹{Number(pkg.final_amount || 0).toLocaleString('en-IN')}</strong></div>
+                      <div className="text-emerald-700">Paid: <strong>₹{Number(pkg.paid_amount || 0).toLocaleString('en-IN')}</strong></div>
+                      <div className={pkg.due_amount > 0 ? 'text-red-600 font-bold' : 'text-slate-400'}>
+                        Due: ₹{Number(pkg.due_amount || 0).toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Billing & Payment History (Dates, Paid & Due) */}
+          <div className="space-y-2">
+            <h4 className="font-bold text-emerald-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+              <Receipt className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Invoices &amp; Payments History ({data.bills?.length || 0} Invoices • {data.payments?.length || 0} Payments)</span>
+            </h4>
+            {(!data.bills || data.bills.length === 0) ? (
+              <div className="p-4 text-center bg-slate-50 rounded-2xl border border-slate-100 text-slate-400 text-xs">
+                No billing or payment records found.
+              </div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto rounded-2xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2 px-3">Date</th>
+                      <th className="py-2 px-3">Invoice #</th>
+                      <th className="py-2 px-3">Type</th>
+                      <th className="py-2 px-3 text-right">Total</th>
+                      <th className="py-2 px-3 text-right">Paid</th>
+                      <th className="py-2 px-3 text-right">Due</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.bills.map((b) => (
+                      <tr key={b.bill_id} className="hover:bg-slate-50">
+                        <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
+                          {b.created_at ? new Date(b.created_at).toLocaleDateString('en-IN') : '—'}
+                        </td>
+                        <td className="py-2 px-3 font-mono font-bold text-slate-800">{b.bill_number}</td>
+                        <td className="py-2 px-3 capitalize text-slate-600">{b.bill_type}</td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-800">₹{Number(b.final_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700">₹{Number(b.paid_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className={`py-2 px-3 text-right font-mono font-bold ${b.due_amount > 0 ? 'text-red-600' : 'text-slate-400'}`}>
+                          ₹{Number(b.due_amount || 0).toLocaleString('en-IN')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {data.payments?.length > 0 && (
+              <div className="max-h-44 overflow-y-auto rounded-2xl border border-emerald-200 divide-y divide-emerald-100">
+                {data.payments.map((py) => (
+                  <div key={py.payment_id} className="px-3 py-2 bg-emerald-50/30 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <div>
+                        <span className="font-mono font-bold text-slate-900">REC-{py.payment_id}</span>
+                        <span className="text-slate-500 ml-2 uppercase text-[10px] font-bold">{py.payment_method?.replace('_', ' ')}</span>
+                        <span className="block text-[10px] text-slate-400">
+                          {py.payment_date ? new Date(py.payment_date).toLocaleString('en-IN') : '—'} • {py.bill_number || 'Invoice'} • By {py.received_by_name}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="font-mono font-black text-emerald-700">₹{Number(py.amount || 0).toLocaleString('en-IN')}</span>
                   </div>
                 ))}
               </div>

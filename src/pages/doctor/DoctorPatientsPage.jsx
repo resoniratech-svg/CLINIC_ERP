@@ -190,6 +190,28 @@ export const DoctorPatientsPage = () => {
                           <span className="text-slate-400">{new Date(c.created_at).toLocaleDateString('en-IN')}</span>
                         </div>
                         <div className="text-slate-500 mt-0.5">{c.chief_complaint}</div>
+                        {Array.isArray(c.documents) && c.documents.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {c.documents.map((doc) => (
+                              <button
+                                key={doc.id}
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const res = await doctorApi.fetchDocumentBlob(doc.id);
+                                    const blob = res instanceof Blob ? res : new Blob([res?.data || res]);
+                                    window.open(window.URL.createObjectURL(blob), '_blank', 'noopener,noreferrer');
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                                className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold cursor-pointer"
+                              >
+                                View: {doc.file_name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

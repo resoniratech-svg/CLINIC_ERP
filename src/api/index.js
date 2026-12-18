@@ -48,6 +48,7 @@ export const targetsApi = {
   setTarget: (data) => axiosClient.post('/targets', data),
   setDoctorTarget: (data) => axiosClient.post('/targets/doctor-target', data),
   getDoctorPerformance: (params) => axiosClient.get('/targets/doctor-performance', { params }),
+  getBreakdown: (params) => axiosClient.get('/targets/breakdown', { params }),
 };
 
 export const billingApi = {
@@ -227,6 +228,7 @@ export const receptionistApi = {
   getDuePatients: (params) => axiosClient.get('/receptionist/due-patients', { params }),
   collectDuePayment: (id, data) => axiosClient.post(`/receptionist/due-patients/${id}/collect`, data),
   getCallRecords: (params) => axiosClient.get('/receptionist/crm/calls', { params }),
+  getPackageRenewals: (params) => axiosClient.get('/receptionist/crm/package-renewals', { params }),
   logCallRecord: (data) => axiosClient.post('/receptionist/crm/calls', data),
   getMyTasks: (params) => axiosClient.get('/receptionist/my-tasks', { params }),
   completeTask: (id) => axiosClient.post(`/receptionist/my-tasks/${id}/complete`),
@@ -259,6 +261,12 @@ export const doctorApi = {
   completeConsultation: (data) => axiosClient.post('/doctor/consultations/complete', data),
   getConsultationHistory: (params) => axiosClient.get('/doctor/consultations', { params }),
   getConsultationDetails: (id) => axiosClient.get(`/doctor/consultations/${id}`),
+
+  // Doctor-Only Consultation Documents
+  uploadConsultationDocument: (consultId, data) => axiosClient.post(`/doctor/consultations/${consultId}/documents`, data),
+  getConsultationDocuments: (consultId) => axiosClient.get(`/doctor/consultations/${consultId}/documents`),
+  deleteConsultationDocument: (docId) => axiosClient.delete(`/doctor/documents/${docId}`),
+  fetchDocumentBlob: (docId) => axiosClient.get(`/doctor/documents/${docId}/view`, { responseType: 'blob' }),
 
   // Prescriptions
   createPrescription: (data) => axiosClient.post('/doctor/prescriptions', data),
@@ -431,6 +439,7 @@ export const proApi = {
 
   // 15. Shared My Calls & Follow-ups (mirrors Receptionist CRM)
   getMyCallRecords: (params) => axiosClient.get('/pro/crm/my-calls', { params }),
+  getPackageRenewals: (params) => axiosClient.get('/pro/crm/package-renewals', { params }),
   logMyCallRecord: (data) => axiosClient.post('/pro/crm/my-calls', data),
   searchCrmPatients: (params) => axiosClient.get('/pro/crm/patients/search', { params })
 };

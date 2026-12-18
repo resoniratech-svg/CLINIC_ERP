@@ -730,6 +730,7 @@ export const PROPaymentsPage = () => {
                     <th className="py-3.5 px-4">Due ID</th>
                     <th className="py-3.5 px-4">Patient</th>
                     <th className="py-3.5 px-4">Invoice #</th>
+                    <th className="py-3.5 px-4">Category</th>
                     <th className="py-3.5 px-4">Outstanding Due</th>
                     <th className="py-3.5 px-4">Status</th>
                     <th className="py-3.5 px-4 text-right">Actions</th>
@@ -748,6 +749,22 @@ export const PROPaymentsPage = () => {
                         </Link>
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-700">{d.bill_number || `Bill #${d.bill_id}`}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            d.bill_type === 'consultation'
+                              ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                              : d.bill_type === 'package'
+                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}>
+                            {d.bill_type || 'Payment'}
+                          </span>
+                          {d.package_name && (
+                            <span className="text-[10px] font-semibold text-slate-600">{d.package_name}</span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-3.5 px-4 font-mono font-bold text-[#D32F2F]">
                         {formatCurrency(d.due_amount)}
                       </td>
@@ -874,6 +891,7 @@ export const PROPaymentsPage = () => {
                   <th className="py-3.5 px-4">Date & Time</th>
                   <th className="py-3.5 px-4">Patient</th>
                   <th className="py-3.5 px-4">Invoice #</th>
+                  <th className="py-3.5 px-4">Category</th>
                   <th className="py-3.5 px-4">Payment Method</th>
                   <th className="py-3.5 px-4">Note</th>
                   <th className="py-3.5 px-4">Amount Paid</th>
@@ -1132,6 +1150,22 @@ export const PROPaymentsPage = () => {
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-700">
                         {p.bill_number || `Bill #${p.bill_id}`}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            p.bill_type === 'consultation'
+                              ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                              : p.bill_type === 'package'
+                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}>
+                            {p.bill_type || 'Payment'}
+                          </span>
+                          {p.package_name && (
+                            <span className="text-[10px] font-semibold text-slate-600">{p.package_name}</span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-800">

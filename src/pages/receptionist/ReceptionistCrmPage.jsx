@@ -22,12 +22,13 @@ import {
   ArrowRight,
   Filter,
   CheckSquare,
-  ChevronDown,
+  Eye,
   History
 } from 'lucide-react';
 
 const PURPOSE_LABELS = {
   followup: 'Follow-up',
+  package_renewal: 'Package Renewal',
   renewal: 'Registration Renewal',
   due_payment: 'Due Payment',
   acq: 'ACQ Care Plan',
@@ -59,10 +60,12 @@ export const ReceptionistCrmPage = () => {
   const { showToast } = useToast();
 
   const [calls, setCalls] = useState([]);
+  const [packageRenewals, setPackageRenewals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [selectedDate, setSelectedDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [tableSearchTerm, setTableSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(!!location.state?.patient);
   const [submitting, setSubmitting] = useState(false);
@@ -107,8 +110,22 @@ export const ReceptionistCrmPage = () => {
     }
   };
 
+  const fetchPackageRenewals = async () => {
+    try {
+      const res = isProPortal
+        ? await proApi.getPackageRenewals()
+        : await receptionistApi.getPackageRenewals();
+      if (res.success) {
+        setPackageRenewals(res.data || []);
+      }
+    } catch {
+      // keep existing renewals list on transient failure
+    }
+  };
+
   useEffect(() => {
     fetchCalls();
+    fetchPackageRenewals();
   }, []);
 
   const handleSearchPatient = async () => {
@@ -212,6 +229,7 @@ export const ReceptionistCrmPage = () => {
           remarks: '',
         });
         fetchCalls();
+        fetchPackageRenewals();
       }
     } catch (err) {
       showToast(err.message || 'Failed to log call', 'error');
@@ -230,7 +248,7 @@ export const ReceptionistCrmPage = () => {
     calls.forEach((c) => {
       if (c.call_status === 'callback_requested' || c.call_purpose === 'callback') callbacks++;
       if (c.call_purpose === 'followup' || c.call_status === 'followup_required') followup++;
-      if (c.call_purpose === 'renewal') renewal++;
+      if (c.call_purpose === 'renewal' || c.call_purpose === 'package_renewal') renewal++;
       if (c.call_purpose === 'due_payment') dues++;
     });
 
@@ -252,7 +270,7 @@ export const ReceptionistCrmPage = () => {
       } else if (activeTab === 'followup') {
         matchesTab = c.call_purpose === 'followup' || c.call_status === 'followup_required';
       } else if (activeTab === 'renewal') {
-        matchesTab = c.call_purpose === 'renewal';
+        matchesTab = c.call_purpose === 'renewal' || c.call_purpose === 'package_renewal';
       } else if (activeTab === 'dues') {
         matchesTab = c.call_purpose === 'due_payment';
       }
@@ -262,13 +280,14 @@ export const ReceptionistCrmPage = () => {
       // 2. Call Status filtering
       if (statusFilter !== 'all' && c.call_status !== statusFilter) return false;
 
-      // 2b. Date filtering (IST YYYY-MM-DD)
-      if (selectedDate) {
+      // 2b. Date range filtering (IST YYYY-MM-DD)
+      if (fromDate || toDate) {
         if (!c.created_at) return false;
         const recordDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
           new Date(c.created_at)
         );
-        if (recordDate !== selectedDate) return false;
+        if (fromDate && recordDate < fromDate) return false;
+        if (toDate && recordDate > toDate) return false;
       }
 
       // 3. Search filtering
@@ -292,7 +311,23 @@ export const ReceptionistCrmPage = () => {
         status.includes(term)
       );
     });
-  }, [calls, activeTab, statusFilter, selectedDate, tableSearchTerm]);
+  }, [calls, activeTab, statusFilter, fromDate, toDate, tableSearchTerm]);
+
+  const filteredPackageRenewals = useMemo(() => {
+    return packageRenewals.filter((pkg) => {
+      if (fromDate && pkg.renewal_date && pkg.renewal_date < fromDate) return false;
+      if (toDate && pkg.renewal_date && pkg.renewal_date > toDate) return false;
+      if (tableSearchTerm.trim()) {
+        const term = tableSearchTerm.toLowerCase();
+        const matchName = pkg.patient_name?.toLowerCase().includes(term);
+        const matchReg = pkg.registration_id?.toLowerCase().includes(term);
+        const matchPkg = pkg.package_name?.toLowerCase().includes(term);
+        const matchMobile = pkg.mobile_number?.toLowerCase().includes(term);
+        if (!matchName && !matchReg && !matchPkg && !matchMobile) return false;
+      }
+      return true;
+    });
+  }, [packageRenewals, fromDate, toDate, tableSearchTerm]);
 
   const formatScheduleText = (dateStr, timeStr) => {
     if (!dateStr) return '—';
@@ -315,10 +350,7 @@ export const ReceptionistCrmPage = () => {
     });
   };
 
-  const [expandedGroups, setExpandedGroups] = useState({});
-  const toggleGroupHistory = (groupKey) => {
-    setExpandedGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
-  };
+  const [overviewGroup, setOverviewGroup] = useState(null);
 
   const groupedCalls = useMemo(() => {
     const map = new Map();
@@ -372,7 +404,7 @@ export const ReceptionistCrmPage = () => {
             { id: 'all', label: 'All Call Records', count: tabCounts.all },
             { id: 'callbacks', label: 'Callbacks', count: tabCounts.callbacks },
             { id: 'followup', label: 'Follow-ups', count: tabCounts.followup },
-            { id: 'renewal', label: 'Renewals', count: tabCounts.renewal },
+            { id: 'renewal', label: 'Renewals', count: packageRenewals.length + tabCounts.renewal },
             { id: 'dues', label: 'Due Reminders', count: tabCounts.dues },
           ].map((tab) => (
             <button
@@ -398,24 +430,42 @@ export const ReceptionistCrmPage = () => {
           ))}
         </div>
 
-        {/* Call Status Filter, Calendar Date Filter & Live Search */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
-          <div className="relative flex items-center">
-            <Calendar className="w-3.5 h-3.5 absolute left-3 text-slate-400 pointer-events-none" />
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              aria-label="Filter by date"
-              title="Filter calls by date"
-              className="w-full sm:w-40 pl-8 pr-7 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-semibold text-slate-700 focus:ring-2 focus:ring-red-500 focus:outline-none cursor-pointer"
-            />
-            {selectedDate && (
+        {/* Call Status Filter, Calendar Date Range (From - To) & Live Search */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto flex-wrap">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex items-center">
+              <span className="text-[10px] font-bold text-slate-400 uppercase mr-1">From</span>
+              <input
+                type="date"
+                value={fromDate}
+                max={toDate || undefined}
+                onChange={(e) => setFromDate(e.target.value)}
+                aria-label="From date"
+                title="From date"
+                className="w-36 px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-semibold text-slate-700 focus:ring-2 focus:ring-red-500 focus:outline-none cursor-pointer"
+              />
+            </div>
+            <div className="relative flex items-center">
+              <span className="text-[10px] font-bold text-slate-400 uppercase mr-1">To</span>
+              <input
+                type="date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(e) => setToDate(e.target.value)}
+                aria-label="To date"
+                title="To date"
+                className="w-36 px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-semibold text-slate-700 focus:ring-2 focus:ring-red-500 focus:outline-none cursor-pointer"
+              />
+            </div>
+            {(fromDate || toDate) && (
               <button
                 type="button"
-                onClick={() => setSelectedDate('')}
-                title="Clear date filter"
-                className="absolute right-2 text-slate-400 hover:text-red-600 cursor-pointer"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                }}
+                title="Clear date range"
+                className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -451,6 +501,123 @@ export const ReceptionistCrmPage = () => {
           </div>
         </div>
       </div>
+
+      {/* Package Renewal Reminders (shown in Renewals tab for both Reception & PRO) */}
+      {activeTab === 'renewal' && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/60">
+            <div>
+              <h2 className="text-sm font-black text-slate-900">
+                Package Renewal Reminders ({filteredPackageRenewals.length})
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Packages expiring within 5 days, due today, or expired. Log a renewal call to update the latest outreach status for Reception &amp; PRO.
+              </p>
+            </div>
+          </div>
+          {filteredPackageRenewals.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400">
+              No packages due for renewal matching the selected filters.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Patient</th>
+                    <th className="py-3 px-4">Package</th>
+                    <th className="py-3 px-4">Renewal Date</th>
+                    <th className="py-3 px-4">Last Renewal Call</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredPackageRenewals.map((pkg) => {
+                    const days = Number(pkg.days_until_renewal);
+                    const dueBadge =
+                      days < 0
+                        ? { text: `Overdue ${Math.abs(days)}d`, cls: 'bg-red-100 text-red-700 border-red-200' }
+                        : days === 0
+                        ? { text: 'Due Today', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
+                        : { text: `In ${days}d`, cls: 'bg-blue-50 text-blue-700 border-blue-200' };
+                    return (
+                      <tr key={pkg.package_id} className="hover:bg-slate-50/70 transition">
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-900">{pkg.patient_name}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            {pkg.registration_id || `#${pkg.patient_id}`} • {pkg.mobile_number || '—'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-800">{pkg.package_name}</div>
+                          <div className="text-[10px] uppercase text-slate-400 font-semibold">
+                            {pkg.package_type} • {pkg.package_status}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-mono font-bold text-slate-800">{pkg.renewal_date}</div>
+                          <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${dueBadge.cls}`}>
+                            {dueBadge.text}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          {pkg.last_call_id ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">
+                                {String(pkg.last_call_status || '').replace('_', ' ')}
+                              </span>
+                              <div className="text-[11px] text-slate-500">
+                                {pkg.last_called_by || 'Staff'} • {pkg.last_call_date ? new Date(pkg.last_call_date).toLocaleDateString() : ''}
+                              </div>
+                              {pkg.last_call_remarks && (
+                                <div className="text-[11px] text-slate-600 truncate max-w-[220px]" title={pkg.last_call_remarks}>
+                                  {pkg.last_call_remarks}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500">
+                              Not Called Yet
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPatient({
+                                patient_id: pkg.patient_id,
+                                full_name: pkg.patient_name,
+                                registration_id: pkg.registration_id || `Patient #${pkg.patient_id}`,
+                                mobile_number: pkg.mobile_number,
+                              });
+                              setSearchResults([]);
+                              setSearchPtTerm('');
+                              setFormData({
+                                interaction_type: 'outbound',
+                                call_purpose: 'package_renewal',
+                                call_status: 'connected',
+                                callback_date: '',
+                                callback_time: '11:00:00',
+                                remarks: `Package renewal follow-up: ${pkg.package_name} (Renewal: ${pkg.renewal_date})`,
+                              });
+                              setIsModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                          >
+                            <PhoneCall className="w-3 h-3" />
+                            <span>+ Log Renewal Call</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Calls Table */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden">
@@ -496,7 +663,6 @@ export const ReceptionistCrmPage = () => {
               <tbody className="divide-y divide-slate-100 text-xs">
                 {groupedCalls.map((group) => {
                   const c = group.latest;
-                  const isExpanded = Boolean(expandedGroups[group.key]);
                   const statusInfo = STATUS_BADGES[c.call_status] || {
                     label: c.call_status?.replace('_', ' '),
                     bg: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -504,8 +670,7 @@ export const ReceptionistCrmPage = () => {
                   const purposeLabel = PURPOSE_LABELS[c.call_purpose] || c.call_purpose?.replace('_', ' ');
 
                   return (
-                    <React.Fragment key={group.key}>
-                      <tr className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={group.key} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono font-bold text-slate-900">#{c.call_id}</span>
@@ -600,91 +765,16 @@ export const ReceptionistCrmPage = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => toggleGroupHistory(group.key)}
-                              title="Show follow-up history"
-                              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
-                                isExpanded
-                                  ? 'bg-slate-800 text-white border-slate-800'
-                                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-                              }`}
+                              onClick={() => setOverviewGroup(group)}
+                              title="View follow-up history overview"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                             >
-                              <History className="w-3.5 h-3.5" />
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                                  isExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Overview</span>
                             </button>
                           </div>
                         </td>
                       </tr>
-
-                      {isExpanded && (
-                        <tr className="bg-slate-50/90">
-                          <td colSpan={8} className="px-6 py-3">
-                            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                              <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
-                                  <History className="w-3.5 h-3.5 text-red-600" />
-                                  <span>
-                                    Follow-Up History — {c.patient_name || c.lead_name || 'Lead'} ({group.history.length} update{group.history.length === 1 ? '' : 's'})
-                                  </span>
-                                </span>
-                              </div>
-                              <table className="w-full text-left text-[11px]">
-                                <thead className="bg-slate-50/60 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase">
-                                  <tr>
-                                    <th className="py-2 px-3">Date &amp; Time</th>
-                                    <th className="py-2 px-3">Call ID</th>
-                                    <th className="py-2 px-3">Purpose</th>
-                                    <th className="py-2 px-3">Follow-Up Status</th>
-                                    <th className="py-2 px-3">Callback</th>
-                                    <th className="py-2 px-3">Handled By</th>
-                                    <th className="py-2 px-3">Remarks</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {group.history.map((h) => {
-                                    const hStatus = STATUS_BADGES[h.call_status] || {
-                                      label: h.call_status?.replace('_', ' '),
-                                      bg: 'bg-slate-100 text-slate-700 border-slate-200',
-                                    };
-                                    const hPurpose = PURPOSE_LABELS[h.call_purpose] || h.call_purpose?.replace('_', ' ');
-                                    return (
-                                      <tr key={h.call_id} className="hover:bg-slate-50/60">
-                                        <td className="py-2 px-3 font-medium text-slate-700 whitespace-nowrap">
-                                          {formatCallDateTime(h.created_at)}
-                                        </td>
-                                        <td className="py-2 px-3 font-mono font-bold text-slate-800 whitespace-nowrap">
-                                          #{h.call_id} ({h.interaction_type})
-                                        </td>
-                                        <td className="py-2 px-3 capitalize text-slate-600">
-                                          {hPurpose}
-                                        </td>
-                                        <td className="py-2 px-3">
-                                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize border inline-block ${hStatus.bg}`}>
-                                            {hStatus.label}
-                                          </span>
-                                        </td>
-                                        <td className="py-2 px-3 font-mono text-slate-600">
-                                          {h.callback_date ? formatScheduleText(h.callback_date, h.callback_time) : '—'}
-                                        </td>
-                                        <td className="py-2 px-3 text-slate-700 font-medium">
-                                          {h.handled_by_name || 'Staff User'}
-                                        </td>
-                                        <td className="py-2 px-3 text-slate-500 italic">
-                                          {h.remarks || '—'}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -773,6 +863,7 @@ export const ReceptionistCrmPage = () => {
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-red-500 focus:outline-none capitalize font-medium"
               >
                 <option value="followup">Follow-up Call</option>
+                <option value="package_renewal">Package Renewal</option>
                 <option value="renewal">Registration Renewal</option>
                 <option value="due_payment">Due Payment Reminder</option>
                 <option value="acq">ACQ Monthly Care Plan</option>
@@ -870,6 +961,113 @@ export const ReceptionistCrmPage = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Call & Follow-Up History Overview Modal */}
+      {overviewGroup && (
+        <Modal
+          isOpen={!!overviewGroup}
+          onClose={() => setOverviewGroup(null)}
+          title={`Follow-Up Overview — ${overviewGroup.latest?.patient_name || overviewGroup.latest?.lead_name || 'Contact'}`}
+          maxWidth="max-w-4xl"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <span>{overviewGroup.latest?.patient_name || overviewGroup.latest?.lead_name || 'Registered Patient'}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                    {overviewGroup.history.length} call{overviewGroup.history.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                  {overviewGroup.latest?.patient_id
+                    ? `Patient #${overviewGroup.latest.patient_id}`
+                    : overviewGroup.latest?.lead_id
+                      ? `Lead #${overviewGroup.latest.lead_id}`
+                      : 'Contact'}
+                  {' • '}Latest Update: {formatCallDateTime(overviewGroup.latest?.created_at)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = overviewGroup.latest;
+                  setOverviewGroup(null);
+                  handleOpenRowLogCall(target);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-xs cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Log New Call</span>
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-1.5 font-bold text-slate-700">
+                <History className="w-3.5 h-3.5 text-red-600" />
+                <span>Complete Follow-Up &amp; Call History ({overviewGroup.history.length})</span>
+              </div>
+              <div className="overflow-x-auto max-h-[55vh] overflow-y-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-slate-50/70 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Date &amp; Time</th>
+                      <th className="py-2.5 px-3">Call ID</th>
+                      <th className="py-2.5 px-3">Purpose</th>
+                      <th className="py-2.5 px-3">Follow-Up Status</th>
+                      <th className="py-2.5 px-3">Callback</th>
+                      <th className="py-2.5 px-3">Handled By</th>
+                      <th className="py-2.5 px-3">Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {overviewGroup.history.map((h) => {
+                      const hStatus = STATUS_BADGES[h.call_status] || {
+                        label: h.call_status?.replace('_', ' '),
+                        bg: 'bg-slate-100 text-slate-700 border-slate-200',
+                      };
+                      const hPurpose = PURPOSE_LABELS[h.call_purpose] || h.call_purpose?.replace('_', ' ');
+                      const portalLabel =
+                        ({
+                          super_admin: 'Super Admin Portal',
+                          doctor: 'Doctor Portal',
+                          receptionist: 'Receptionist Portal',
+                          pro_manager: 'PRO Portal',
+                          pharmacy: 'Pharmacy Portal',
+                          executive: 'Executive Desk',
+                        }[h.handled_by_role]) || h.lead_source_portal || '';
+                      return (
+                        <tr key={h.call_id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-3 font-medium text-slate-700 whitespace-nowrap">
+                            {formatCallDateTime(h.created_at)}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-800 whitespace-nowrap">
+                            #{h.call_id} ({h.interaction_type})
+                          </td>
+                          <td className="py-2.5 px-3 capitalize text-slate-600">{hPurpose}</td>
+                          <td className="py-2.5 px-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize border inline-block ${hStatus.bg}`}>
+                              {hStatus.label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-600">
+                            {h.callback_date ? formatScheduleText(h.callback_date, h.callback_time) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700 font-medium">
+                            <div>{h.handled_by_name || 'Staff User'}</div>
+                            {portalLabel && <div className="text-[10px] text-slate-400">{portalLabel}</div>}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-500 italic">{h.remarks || '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

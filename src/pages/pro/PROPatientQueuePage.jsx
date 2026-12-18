@@ -236,6 +236,7 @@ export const PROPatientQueuePage = () => {
               <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Token #</th>
+                  <th className="py-3.5 px-4">Patient Reg ID</th>
                   <th className="py-3.5 px-4">Patient</th>
                   <th className="py-3.5 px-4">Doctor</th>
                   <th className="py-3.5 px-4">Visit Date</th>
@@ -251,8 +252,12 @@ export const PROPatientQueuePage = () => {
                       #{safeVal(pt.token_number)}
                     </td>
                     <td className="py-3.5 px-4">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono font-semibold text-[11px] border border-slate-200">
+                        {safeVal(pt.registration_id)}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{safeVal(pt.patient_name)}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">{safeVal(pt.registration_id)}</div>
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-1.5 font-medium text-slate-800">
@@ -328,6 +333,7 @@ export const PROPatientQueuePage = () => {
               <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Token #</th>
+                  <th className="py-3.5 px-4">Patient Reg ID</th>
                   <th className="py-3.5 px-4">Patient</th>
                   <th className="py-3.5 px-4">Demographics</th>
                   <th className="py-3.5 px-4">Doctor</th>
@@ -343,8 +349,12 @@ export const PROPatientQueuePage = () => {
                       #{pt.token_number}
                     </td>
                     <td className="py-3.5 px-4">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono font-semibold text-[11px] border border-slate-200">
+                        {pt.registration_id || `#${pt.patient_id}`}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{pt.patient_name}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">{pt.registration_id}</div>
                     </td>
                     <td className="py-3.5 px-4 capitalize">
                       {pt.age ? `${pt.age} yrs` : '—'} • {pt.gender || '—'}

@@ -648,6 +648,33 @@ export const PROPackagesPage = () => {
     }
   };
 
+  const handleGeneratePackageInvoice = async (pkg) => {
+    try {
+      const amount = parseFloat(pkg.package_amount || pkg.final_amount || 0);
+      const discount = parseFloat(pkg.discount_amount || 0);
+      const res = await proApi.createBill({
+        patient_id: pkg.patient_id,
+        package_id: pkg.package_id,
+        bill_type: 'package',
+        items: [{ charge_type: 'package', description: pkg.package_name || 'Package', amount }],
+        discount_amount: discount,
+      });
+      if (res.success && res.data) {
+        showToast('Package invoice generated!', 'success');
+        fetchPackages();
+        setViewingPackageDetails(null);
+        setPaymentModalBill({
+          ...res.data,
+          patient_name: pkg.patient_name,
+          paid_amount: 0,
+        });
+        setShowPaymentModal(true);
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Failed to generate invoice', 'error');
+    }
+  };
+
   const handleStatusUpdate = async (packageId, newStatus) => {
     try {
       const res = await proApi.updatePackageStatus(packageId, { status: newStatus });
@@ -888,27 +915,60 @@ export const PROPackagesPage = () => {
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
                         {/* Billing Action: Create Invoice vs View Invoice */}
                         {pkg.billing_status === 'unbilled' || !pkg.invoice_id ? (
-                          <Link
-                            to={`/pro/billing/new?patient_id=${pkg.patient_id}&package_id=${pkg.package_id}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#D32F2F] hover:bg-red-700 text-white rounded-lg text-[11px] font-bold transition shadow-2xs"
+                          <button
+                            type="button"
+                            onClick={() => handleGeneratePackageInvoice(pkg)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#D32F2F] hover:bg-red-700 text-white rounded-lg text-[11px] font-bold transition shadow-2xs cursor-pointer"
                             title="Create Package Invoice"
                           >
                             <Receipt className="w-3 h-3" />
                             <span>Create Invoice</span>
-                          </Link>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedInvoiceId(pkg.invoice_id);
-                              setShowInvoiceModal(true);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-lg text-[11px] font-bold transition border border-blue-200 cursor-pointer"
-                            title="View Printable Invoice"
-                          >
-                            <Receipt className="w-3 h-3" />
-                            <span>View Invoice</span>
                           </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedInvoiceId(pkg.invoice_id);
+                                setShowInvoiceModal(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#1565C0] rounded-lg text-[11px] font-bold transition border border-blue-200 cursor-pointer"
+                              title="View Printable Invoice"
+                            >
+                              <Receipt className="w-3 h-3" />
+                              <span>View Invoice</span>
+                            </button>
+                            {(() => {
+                              const pkgDue = parseFloat(
+                                pkg.balance_due !== undefined && pkg.balance_due !== null
+                                  ? pkg.balance_due
+                                  : (parseFloat(pkg.final_amount || 0) - parseFloat(pkg.paid_amount || 0))
+                              );
+                              if (pkgDue <= 0.01 || pkg.billing_status === 'paid') return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPaymentModalBill({
+                                      bill_id: pkg.invoice_id,
+                                      invoice_number: pkg.invoice_number,
+                                      patient_id: pkg.patient_id,
+                                      patient_name: pkg.patient_name,
+                                      final_amount: pkg.final_amount,
+                                      paid_amount: pkg.paid_amount || 0,
+                                      balance_due: pkgDue,
+                                    });
+                                    setShowPaymentModal(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                                  title={`Collect Due (${formatCurrency(pkgDue)})`}
+                                >
+                                  <CheckCircle className="w-3 h-3" />
+                                  <span>Collect Due</span>
+                                </button>
+                              );
+                            })()}
+                          </>
                         )}
 
                         <button
@@ -1766,13 +1826,14 @@ export const PROPackagesPage = () => {
                     <div className="text-slate-600">
                       No bill invoice has been generated for this package yet.
                     </div>
-                    <Link
-                      to={`/pro/billing/new?patient_id=${viewingPackageDetails.patient_id}&package_id=${viewingPackageDetails.package_id}`}
-                      className="px-3 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
+                    <button
+                      type="button"
+                      onClick={() => handleGeneratePackageInvoice(viewingPackageDetails)}
+                      className="px-3 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                     >
                       <Receipt className="w-3.5 h-3.5" />
                       <span>Generate Invoice Now</span>
-                    </Link>
+                    </button>
                   </div>
                 )}
               </div>

@@ -420,6 +420,7 @@ export const ReceptionistAppointmentsPage = () => {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-3.5 px-4">Token & Time</th>
+                  <th className="py-3.5 px-4">Patient Reg ID</th>
                   <th className="py-3.5 px-4">Patient Profile</th>
                   <th className="py-3.5 px-4">Assigned Doctor</th>
                   <th className="py-3.5 px-4">Consultation Type</th>
@@ -431,7 +432,7 @@ export const ReceptionistAppointmentsPage = () => {
                 {appointments.map((a) => (
                   <tr key={a.appointment_id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3.5 px-4">
-                      <div className="font-mono font-bold text-blue-700">#{a.appointment_id}</div>
+                      <div className="font-mono font-bold text-blue-700">Token #{a.appointment_id}</div>
                       <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
                         <Clock className="w-3 h-3 text-slate-400" />
                         <span>{a.appointment_time?.slice(0, 5)} hrs</span>
@@ -439,9 +440,15 @@ export const ReceptionistAppointmentsPage = () => {
                     </td>
 
                     <td className="py-3.5 px-4">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono font-semibold text-[11px] border border-slate-200">
+                        {a.registration_id || `#${a.patient_id}`}
+                      </span>
+                    </td>
+
+                    <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{a.patient_name}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        {a.registration_id} • {a.mobile_number}
+                      <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                        {a.mobile_number}
                       </div>
                     </td>
 

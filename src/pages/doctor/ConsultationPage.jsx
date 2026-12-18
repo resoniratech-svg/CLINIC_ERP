@@ -7,7 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import { addDaysToLocalDate, toLocalDateString } from '../../utils/dateUtils';
 import {
   Stethoscope, Save, CheckCircle, ChevronRight, ChevronLeft, Plus, Trash2,
-  Search, User, Activity, FileText, Pill, ClipboardList, RefreshCw, AlertCircle, History
+  Search, User, Activity, FileText, Pill, ClipboardList, RefreshCw, AlertCircle, History, Upload, Eye
 } from 'lucide-react';
 
 const PRESET_FREQUENCIES = [
@@ -30,6 +30,7 @@ const TABS = [
   { id: 'examination', label: 'Examination', icon: Stethoscope },
   { id: 'diagnosis', label: 'Diagnosis', icon: ClipboardList },
   { id: 'prescription', label: 'Prescription', icon: Pill },
+  { id: 'documents', label: 'Documents (Doctor Only)', icon: FileText },
   { id: 'summary', label: 'Summary & Complete', icon: CheckCircle },
 ];
 
@@ -126,11 +127,84 @@ export const ConsultationPage = () => {
   // Summary
   const [summary, setSummary] = useState(null);
 
+  // Doctor-Only Documents
+  const [consultDocs, setConsultDocs] = useState([]);
+  const [docNotes, setDocNotes] = useState('');
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
+  const loadConsultDocs = useCallback(async () => {
+    try {
+      const res = await doctorApi.getConsultationDocuments(consultId);
+      if (res?.success) setConsultDocs(res.data || []);
+    } catch {
+      // ignore if non-doctor
+    }
+  }, [consultId]);
+
+  const handleUploadDoctorDoc = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('Document size must be under 5 MB', 'warning');
+      e.target.value = '';
+      return;
+    }
+    setUploadingDoc(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const res = await doctorApi.uploadConsultationDocument(consultId, {
+          file_name: file.name,
+          mime_type: file.type || 'application/octet-stream',
+          file_data: reader.result,
+          notes: docNotes.trim() || undefined,
+        });
+        if (res?.success) {
+          showToast('Document uploaded (Doctor Only)', 'success');
+          setDocNotes('');
+          loadConsultDocs();
+        } else {
+          showToast(res?.message || 'Upload failed', 'error');
+        }
+      } catch (err) {
+        showToast(err.response?.data?.message || err.message || 'Upload failed', 'error');
+      } finally {
+        setUploadingDoc(false);
+        e.target.value = '';
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleViewDoctorDoc = async (docId) => {
+    try {
+      const res = await doctorApi.fetchDocumentBlob(docId);
+      const blob = res instanceof Blob ? res : new Blob([res?.data || res]);
+      const url = window.URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      showToast(err.message || 'Failed to open document', 'error');
+    }
+  };
+
+  const handleDeleteDoctorDoc = async (docId) => {
+    try {
+      const res = await doctorApi.deleteConsultationDocument(docId);
+      if (res?.success) {
+        showToast('Document deleted', 'info');
+        loadConsultDocs();
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to delete document', 'error');
+    }
+  };
+
   // Load consultation
   const loadConsultation = useCallback(async () => {
     setLoading(true);
     try {
       const consultRes = await doctorApi.getConsultationDetails(consultId);
+      loadConsultDocs();
       if (consultRes.success) {
         const c = consultRes.data;
         setConsult(c);
@@ -1164,6 +1238,119 @@ export const ConsultationPage = () => {
                               </span>
                             ))}
                           </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ===== DOCTOR-ONLY DOCUMENTS TAB ===== */}
+            {activeTab === 'documents' && (
+              <div className="space-y-5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-emerald-600" />
+                      <span>Private Doctor Documents (Receipts / Reports / Images)</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Visible strictly to Doctors only — accessible in patient previous visits history.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-2xl space-y-3 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Note / Label (Optional)</label>
+                    <input
+                      type="text"
+                      value={docNotes}
+                      onChange={(e) => setDocNotes(e.target.value)}
+                      placeholder="e.g. Lab Report, External Receipt, Skin Photo..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
+                    />
+                  </div>
+                  <label className="flex items-center justify-center gap-2 w-full px-4 py-3 rounded-xl border border-dashed border-emerald-400 bg-white hover:bg-emerald-50 text-emerald-800 font-bold cursor-pointer transition">
+                    <Upload className="w-4 h-4" />
+                    <span>{uploadingDoc ? 'Uploading...' : 'Upload Receipt / Report / Image (PDF, JPG, PNG • max 5MB)'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
+                      disabled={uploadingDoc}
+                      onChange={handleUploadDoctorDoc}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    This Consultation Documents ({consultDocs.length})
+                  </h3>
+                  {consultDocs.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      No documents uploaded for this consultation yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                      {consultDocs.map((doc) => (
+                        <div key={doc.id} className="p-3 bg-white flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">{doc.file_name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {doc.notes ? `${doc.notes} • ` : ''}
+                              {doc.created_at ? new Date(doc.created_at).toLocaleString('en-IN') : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleViewDoctorDoc(doc.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteDoctorDoc(doc.id)}
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg cursor-pointer"
+                              title="Delete document"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {overview?.doctor_documents?.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Previous Visits Documents ({overview.doctor_documents.length})
+                    </h3>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                      {overview.doctor_documents.map((doc) => (
+                        <div key={doc.id} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-800 block truncate">{doc.file_name}</span>
+                            <span className="text-[10px] text-slate-500">
+                              {doc.notes ? `${doc.notes} • ` : ''}
+                              {doc.created_at ? new Date(doc.created_at).toLocaleDateString('en-IN') : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleViewDoctorDoc(doc.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>View</span>
+                          </button>
                         </div>
                       ))}
                     </div>

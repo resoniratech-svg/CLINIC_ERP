@@ -18,7 +18,6 @@ import { PROPatientQueuePage } from './pages/pro/PROPatientQueuePage';
 import { PROPatientOverviewPage } from './pages/pro/PROPatientOverviewPage';
 import { PROPackagesPage } from './pages/pro/PROPackagesPage';
 import { PROPrescriptionPage } from './pages/pro/PROPrescriptionPage';
-import { PROBillingPage } from './pages/pro/PROBillingPage';
 import { PROPaymentsPage } from './pages/pro/PROPaymentsPage';
 import { PROAccountantPage } from './pages/pro/PROAccountantPage';
 import { PROCRMPage } from './pages/pro/PROCRMPage';
@@ -363,14 +362,6 @@ export default function App() {
             <Route path="prescriptions" element={<PROPrescriptionPage />} />
             <Route path="prescriptions/:id" element={<PROPrescriptionPage />} />
             <Route path="prescriptions/:id/modify" element={<PROPrescriptionPage defaultEdit={true} />} />
-            <Route path="billing" element={<Navigate to="/pro/billing/new" replace />} />
-            <Route path="billing/new" element={<PROBillingPage />} />
-            <Route path="billing/pending" element={<PROBillingPage />} />
-            <Route path="billing/paid" element={<PROBillingPage />} />
-            <Route path="billing/partial-due" element={<PROBillingPage />} />
-            <Route path="billing/history" element={<PROBillingPage />} />
-            <Route path="billing/reports" element={<PROBillingPage />} />
-            <Route path="billing/operational-reports" element={<Navigate to="/pro/billing/reports" replace />} />
             <Route path="payments" element={<Navigate to="/pro/payments/today" replace />} />
             <Route path="payments/today" element={<PROPaymentsPage />} />
             <Route path="payments/due-collection" element={<PROPaymentsPage />} />
