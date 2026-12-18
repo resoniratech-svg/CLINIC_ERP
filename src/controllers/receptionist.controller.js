@@ -523,14 +523,117 @@ async function getPatientOverview(req, res) {
       SELECT COALESCE(SUM(due_amount), 0) as total_due FROM due_patients WHERE patient_id = $1 AND status = 'pending'
     `, [patientId]);
 
-    // Previous Consultations / Prescriptions
+    // Previous Consultations / Visits (with consultation count & dates)
     const visitsRes = await db.query(`
-      SELECT a.appointment_id, a.appointment_date, a.appointment_time, a.appointment_type, a.status, u.full_name as doctor_name, d.specialization
+      SELECT a.appointment_id,
+             to_char(a.appointment_date, 'YYYY-MM-DD') as appointment_date,
+             a.appointment_time::text as appointment_time,
+             a.appointment_type,
+             a.status,
+             u.full_name as doctor_name,
+             d.specialization,
+             c.consultation_id,
+             c.chief_complaint,
+             c.primary_diagnosis_text,
+             c.status as consultation_status
       FROM appointments a
       JOIN doctors d ON a.doctor_id = d.doctor_id
       JOIN users u ON d.user_id = u.user_id
-      WHERE a.patient_id = $1 ORDER BY a.appointment_date DESC, a.appointment_time DESC LIMIT 10
+      LEFT JOIN consultations c ON a.appointment_id = c.appointment_id
+      WHERE a.patient_id = $1
+      ORDER BY a.appointment_date DESC, a.appointment_time DESC
+      LIMIT 50
     `, [patientId]);
+
+    // PRO Enrolled Packages (with Enrolled Date, exact Renewal Date = to_date, Paid & Due)
+    const packagesRes = await db.query(`
+      SELECT pkg.package_id,
+             pkg.package_name,
+             pkg.package_type,
+             pkg.status,
+             to_char(pkg.from_date, 'YYYY-MM-DD') as from_date,
+             to_char(pkg.to_date, 'YYYY-MM-DD') as to_date,
+             to_char(pkg.to_date, 'YYYY-MM-DD') as renewal_date,
+             pkg.duration_days,
+             pkg.package_amount,
+             pkg.discount_amount,
+             pkg.final_amount,
+             pkg.payment_status,
+             COALESCE(pro_u.full_name, 'PRO') as pro_name,
+             COALESCE(
+               (
+                 SELECT SUM(py.amount)
+                 FROM bills b
+                 JOIN payments py ON py.bill_id = b.bill_id AND py.status = 'success'
+                 WHERE b.package_id = pkg.package_id AND b.status != 'cancelled'
+               ), 0
+             ) - COALESCE(
+               (
+                 SELECT SUM(rf.amount)
+                 FROM bills b
+                 JOIN refunds rf ON rf.bill_id = b.bill_id
+                 WHERE b.package_id = pkg.package_id AND b.status != 'cancelled'
+               ), 0
+             ) as paid_amount
+      FROM packages pkg
+      LEFT JOIN users pro_u ON pkg.created_by = pro_u.user_id
+      WHERE pkg.patient_id = $1
+      ORDER BY pkg.package_id DESC
+      LIMIT 30
+    `, [patientId]);
+
+    const packagesList = packagesRes.rows.map(pk => {
+      const finalAmt = parseFloat(pk.final_amount || 0);
+      const paidAmt = Math.max(0, parseFloat(pk.paid_amount || 0));
+      const dueAmt = Math.max(0, finalAmt - paidAmt);
+      return {
+        ...pk,
+        final_amount: finalAmt,
+        paid_amount: paidAmt,
+        due_amount: dueAmt,
+      };
+    });
+
+    // Bills & Payments History
+    const billsRes = await db.query(`
+      SELECT b.bill_id, b.bill_number, b.bill_type, b.amount, b.discount_amount, b.final_amount, b.status,
+             b.created_at,
+             GREATEST(0,
+               COALESCE((SELECT SUM(py.amount) FROM payments py WHERE py.bill_id = b.bill_id AND py.status = 'success'), 0) -
+               COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.bill_id = b.bill_id), 0)
+             ) as paid_amount
+      FROM bills b
+      WHERE b.patient_id = $1 AND b.status != 'cancelled'
+      ORDER BY b.bill_id DESC
+      LIMIT 50
+    `, [patientId]);
+
+    const billsList = billsRes.rows.map(b => {
+      const finalAmt = parseFloat(b.final_amount || 0);
+      const paidAmt = Math.max(0, parseFloat(b.paid_amount || 0));
+      return {
+        ...b,
+        final_amount: finalAmt,
+        paid_amount: paidAmt,
+        due_amount: Math.max(0, finalAmt - paidAmt),
+      };
+    });
+
+    const paymentsRes = await db.query(`
+      SELECT py.payment_id, py.amount, py.payment_method, py.payment_date, py.status,
+             b.bill_number, b.bill_type,
+             COALESCE(ru.full_name, ru.username, 'Staff') as received_by_name
+      FROM payments py
+      LEFT JOIN bills b ON py.bill_id = b.bill_id
+      LEFT JOIN users ru ON py.received_by = ru.user_id
+      WHERE py.patient_id = $1 AND py.status = 'success'
+      ORDER BY py.payment_id DESC
+      LIMIT 50
+    `, [patientId]);
+
+    const totalBilled = billsList.reduce((s, b) => s + b.final_amount, 0);
+    const totalPaid = billsList.reduce((s, b) => s + b.paid_amount, 0);
+    const totalDueFromBills = billsList.reduce((s, b) => s + b.due_amount, 0);
 
     const prescRes = await db.query(`
       SELECT pr.id as prescription_id, pr.created_at, u.full_name as doctor_name
@@ -559,6 +662,15 @@ async function getPatientOverview(req, res) {
       previous_visit_status: previousVisitStatus,
       previous_visits: visitsRes.rows,
       recent_visits: visitsRes.rows,
+      consultation_count: visitsRes.rows.length,
+      packages: packagesList,
+      bills: billsList,
+      payments: paymentsRes.rows,
+      financial_summary: {
+        total_billed: totalBilled,
+        total_paid: totalPaid,
+        total_due: Math.max(parseFloat(dueRes.rows[0].total_due || 0), totalDueFromBills),
+      },
       previous_prescriptions: prescRes.rows,
       crm_history: crmRes.rows,
       upcoming_callback: callbackRes.rows[0] || null
@@ -2132,7 +2244,7 @@ async function getAppointments(req, res) {
     const { date, doctor_id, status } = req.query;
 
     let query = `
-      SELECT a.*, p.full_name as patient_name, p.mobile_number, u.full_name as doctor_name, d.specialization,
+      SELECT a.*, p.full_name as patient_name, p.mobile_number, p.registration_id, u.full_name as doctor_name, d.specialization,
         COALESCE(
           (SELECT CASE 
                     WHEN (SELECT COALESCE(SUM(p.amount), 0) FROM payments p WHERE p.bill_id = b.bill_id) >= b.final_amount 
@@ -3154,7 +3266,8 @@ async function logCallRecord(req, res) {
     const normInteraction = interaction_type.toString().toLowerCase().trim() === 'inbound' ? 'inbound' : 'outbound';
 
     let normPurpose = call_purpose.toString().toLowerCase().trim();
-    if (normPurpose.includes('followup')) normPurpose = 'followup';
+    if (normPurpose === 'package_renewal' || normPurpose.includes('package_renewal') || (normPurpose.includes('package') && normPurpose.includes('renewal'))) normPurpose = 'package_renewal';
+    else if (normPurpose.includes('followup')) normPurpose = 'followup';
     else if (normPurpose.includes('renewal')) normPurpose = 'renewal';
     else if (normPurpose.includes('due')) normPurpose = 'due_payment';
     else if (normPurpose.includes('acq')) normPurpose = 'acq';
@@ -3164,7 +3277,7 @@ async function logCallRecord(req, res) {
     else if (normPurpose.includes('callback')) normPurpose = 'callback';
     else if (normPurpose.includes('feedback')) normPurpose = 'patient_feedback';
     else {
-      const validPurposes = ['followup', 'renewal', 'due_payment', 'acq', 'ocnr', 'appointment', 'general_enquiry', 'callback', 'patient_feedback', 'other'];
+      const validPurposes = ['followup', 'renewal', 'package_renewal', 'due_payment', 'acq', 'ocnr', 'appointment', 'general_enquiry', 'callback', 'patient_feedback', 'other'];
       if (!validPurposes.includes(normPurpose)) normPurpose = 'other';
     }
 
@@ -3321,6 +3434,70 @@ async function getConsultationFee(req, res) {
   }
 }
 
+async function getPackageRenewalReminders(req, res) {
+  try {
+    const branchId = (req.user.role === 'super_admin' && !req.query.branch_id)
+      ? null
+      : (req.query.branch_id ? parseInt(req.query.branch_id) : (req.user.branch_id || 1));
+
+    const params = [];
+    let branchFilter = '';
+    if (branchId) {
+      params.push(branchId);
+      branchFilter = `AND pk.branch_id = $${params.length}`;
+    }
+
+    const result = await db.query(`
+      SELECT
+        pk.package_id,
+        pk.patient_id,
+        pk.package_name,
+        pk.package_type,
+        to_char(pk.from_date, 'YYYY-MM-DD') as from_date,
+        to_char(pk.to_date, 'YYYY-MM-DD') as renewal_date,
+        pk.duration_days,
+        pk.final_amount,
+        pk.status as package_status,
+        (pk.to_date - CURRENT_DATE)::int as days_until_renewal,
+        p.full_name as patient_name,
+        p.registration_id,
+        p.mobile_number,
+        lc.call_id as last_call_id,
+        lc.call_status as last_call_status,
+        lc.call_date as last_call_date,
+        lc.remarks as last_call_remarks,
+        to_char(lc.callback_date, 'YYYY-MM-DD') as last_callback_date,
+        lc.handled_by_name as last_called_by
+      FROM packages pk
+      JOIN patients p ON pk.patient_id = p.patient_id
+      LEFT JOIN LATERAL (
+        SELECT
+          cr.call_id,
+          cr.call_status,
+          cr.call_date,
+          cr.remarks,
+          cr.callback_date,
+          u.full_name as handled_by_name
+        FROM call_records cr
+        LEFT JOIN users u ON cr.handled_by = u.user_id
+        WHERE cr.patient_id = pk.patient_id
+          AND cr.call_purpose IN ('package_renewal', 'renewal')
+        ORDER BY cr.call_id DESC
+        LIMIT 1
+      ) lc ON true
+      WHERE pk.status IN ('active', 'expired')
+        AND pk.to_date <= (CURRENT_DATE + INTERVAL '5 days')
+        ${branchFilter}
+      ORDER BY pk.to_date ASC, pk.package_id DESC
+    `, params);
+
+    return res.json(formatResponse(true, result.rows, 'Package renewal reminders retrieved successfully'));
+  } catch (err) {
+    console.error('getPackageRenewalReminders error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
 module.exports = {
   getDashboard,
   searchPatients,
@@ -3355,6 +3532,7 @@ module.exports = {
   collectDuePayment,
   logCallRecord,
   getCallRecords,
+  getPackageRenewalReminders,
   getMyTasks,
   completeTask,
   rescheduleTask,

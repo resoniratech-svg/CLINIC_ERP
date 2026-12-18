@@ -179,6 +179,7 @@ async function buildPatientVisitScope(patientId, requestedAppointmentId = null) 
            END as payment_status,
            u.full_name as created_by_name,
            u.role as created_by_role,
+           pk.package_name,
            COALESCE(
              (SELECT json_agg(json_build_object(
                'id', bi.id,
@@ -192,6 +193,7 @@ async function buildPatientVisitScope(patientId, requestedAppointmentId = null) 
            ) as bill_items
     FROM bills b
     LEFT JOIN users u ON b.created_by = u.user_id
+    LEFT JOIN packages pk ON b.package_id = pk.package_id
     WHERE b.patient_id = $1
     ORDER BY b.bill_id DESC
   `, [patientId]);
@@ -3325,6 +3327,8 @@ async function getTodayPayments(req, res) {
         pt.full_name as patient_name,
         pt.registration_id,
         b.bill_number,
+        b.bill_type,
+        pk.package_name,
         b.final_amount as bill_final_amount,
         b.status as bill_status,
         cu.full_name as correction_noted_by_name,
@@ -3333,6 +3337,7 @@ async function getTodayPayments(req, res) {
       FROM payments p
       JOIN patients pt ON p.patient_id = pt.patient_id
       LEFT JOIN bills b ON p.bill_id = b.bill_id
+      LEFT JOIN packages pk ON b.package_id = pk.package_id
       LEFT JOIN users cu ON p.correction_noted_by = cu.user_id
       LEFT JOIN users ru ON p.correction_resolved_by = ru.user_id
       WHERE DATE(p.payment_date AT TIME ZONE 'Asia/Kolkata') = COALESCE($1::date, (now() AT TIME ZONE 'Asia/Kolkata')::date)
@@ -3348,10 +3353,11 @@ async function getTodayPayments(req, res) {
 async function getDueCollections(req, res) {
   try {
     const result = await db.query(`
-      SELECT d.*, p.full_name as patient_name, b.bill_number
+      SELECT d.*, p.full_name as patient_name, b.bill_number, b.bill_type, pk.package_name
       FROM due_patients d
       JOIN patients p ON d.patient_id = p.patient_id
       JOIN bills b ON d.bill_id = b.bill_id
+      LEFT JOIN packages pk ON b.package_id = pk.package_id
       WHERE d.due_amount > 0
       ORDER BY d.id DESC
     `);
@@ -3372,6 +3378,8 @@ async function getPaymentHistory(req, res) {
         pt.full_name as patient_name,
         pt.registration_id,
         b.bill_number,
+        b.bill_type,
+        pk.package_name,
         b.final_amount as bill_final_amount,
         b.status as bill_status,
         cu.full_name as correction_noted_by_name,
@@ -3380,6 +3388,7 @@ async function getPaymentHistory(req, res) {
       FROM payments p
       JOIN patients pt ON p.patient_id = pt.patient_id
       LEFT JOIN bills b ON p.bill_id = b.bill_id
+      LEFT JOIN packages pk ON b.package_id = pk.package_id
       LEFT JOIN users cu ON p.correction_noted_by = cu.user_id
       LEFT JOIN users ru ON p.correction_resolved_by = ru.user_id
     `;
@@ -3570,11 +3579,12 @@ async function createCall(req, res) {
     const taskStatus = isCallback ? 'pending' : 'completed';
 
     let mappedPurpose = String(call_purpose).toLowerCase().replace(/\s+/g, '_');
-    if (mappedPurpose.includes('due') || mappedPurpose.includes('payment')) mappedPurpose = 'due_payment';
+    if (mappedPurpose === 'package_renewal' || (mappedPurpose.includes('package') && mappedPurpose.includes('renew'))) mappedPurpose = 'package_renewal';
+    else if (mappedPurpose.includes('due') || mappedPurpose.includes('payment')) mappedPurpose = 'due_payment';
     else if (mappedPurpose.includes('follow')) mappedPurpose = 'followup';
     else if (mappedPurpose.includes('renew')) mappedPurpose = 'renewal';
 
-    const validPurposes = ['followup','renewal','due_payment','acq','ocnr','appointment','general_enquiry','callback','patient_feedback','other'];
+    const validPurposes = ['followup','renewal','package_renewal','due_payment','acq','ocnr','appointment','general_enquiry','callback','patient_feedback','other'];
     if (!validPurposes.includes(mappedPurpose)) {
       return res.status(400).json(formatResponse(false, null, `Invalid call_purpose: ${call_purpose}`));
     }
@@ -5072,11 +5082,7 @@ async function getBillDetails(req, res) {
              pkg.from_date as package_from_date,
              pkg.to_date as package_to_date,
              pkg.duration_days as package_duration_days,
-             CASE
-               WHEN pkg.to_date IS NOT NULL THEN
-                 GREATEST(COALESCE(pkg.from_date, pkg.to_date), (pkg.to_date - INTERVAL '5 days')::date)
-               ELSE NULL
-             END as renewal_date
+             pkg.to_date as renewal_date
       FROM bills b
       JOIN patients p ON b.patient_id = p.patient_id
       LEFT JOIN branches br ON COALESCE(b.branch_id, p.branch_id, 1) = br.branch_id

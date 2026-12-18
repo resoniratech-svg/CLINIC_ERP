@@ -275,9 +275,80 @@ async function getDoctorPerformance(req, res) {
   }
 }
 
+async function getTargetBreakdown(req, res) {
+  try {
+    const { month, year } = req.query;
+    const now = new Date();
+    const targetMonth = month ? parseInt(month, 10) : now.getMonth() + 1;
+    const targetYear = year ? parseInt(year, 10) : now.getFullYear();
+    const branchId = req.user.branch_id || 1;
+
+    const [paymentsRes, duesRes] = await Promise.all([
+      db.query(`
+        SELECT
+          p.payment_id,
+          p.amount,
+          p.payment_method,
+          p.payment_date,
+          b.bill_id,
+          b.bill_number,
+          b.bill_type,
+          pk.package_name,
+          pt.patient_id,
+          pt.full_name as patient_name,
+          pt.registration_id,
+          COALESCE(pt.patient_type::text, 'existing') as patient_type
+        FROM payments p
+        LEFT JOIN bills b ON p.bill_id = b.bill_id
+        LEFT JOIN packages pk ON b.package_id = pk.package_id
+        LEFT JOIN patients pt ON COALESCE(b.patient_id, p.patient_id) = pt.patient_id
+        WHERE p.branch_id = $1
+          AND EXTRACT(MONTH FROM p.payment_date) = $2
+          AND EXTRACT(YEAR FROM p.payment_date) = $3
+          AND p.status = 'success'
+        ORDER BY p.payment_date DESC, p.payment_id DESC
+      `, [branchId, targetMonth, targetYear]),
+      db.query(`
+        SELECT
+          d.id as due_id,
+          d.due_amount,
+          d.status as due_status,
+          d.created_at,
+          b.bill_id,
+          b.bill_number,
+          b.bill_type,
+          b.final_amount,
+          pk.package_name,
+          pt.patient_id,
+          pt.full_name as patient_name,
+          pt.registration_id,
+          COALESCE(pt.patient_type::text, 'existing') as patient_type
+        FROM due_patients d
+        JOIN bills b ON d.bill_id = b.bill_id
+        JOIN patients pt ON d.patient_id = pt.patient_id
+        LEFT JOIN packages pk ON b.package_id = pk.package_id
+        WHERE b.branch_id = $1
+          AND d.due_amount > 0
+        ORDER BY d.id DESC
+      `, [branchId])
+    ]);
+
+    return res.json(formatResponse(true, {
+      month: targetMonth,
+      year: targetYear,
+      payments: paymentsRes.rows,
+      pending_dues: duesRes.rows
+    }, 'Target breakdown retrieved successfully'));
+  } catch (err) {
+    console.error('getTargetBreakdown error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
 module.exports = {
   getTargets,
   setTarget,
   setDoctorTarget,
-  getDoctorPerformance
+  getDoctorPerformance,
+  getTargetBreakdown
 };

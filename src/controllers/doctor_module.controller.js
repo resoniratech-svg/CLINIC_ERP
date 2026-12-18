@@ -436,6 +436,22 @@ async function getPatientOverview(req, res) {
       LIMIT 50
     `, [patientId]);
 
+    // Doctor-Only Consultation Documents (strictly visible to doctor role)
+    let doctorDocs = [];
+    if (req.user.role === 'doctor') {
+      await ensureDoctorConsultationDocsTable(db);
+      const docsRes = await db.query(`
+        SELECT doc.id, doc.consultation_id, doc.patient_id, doc.file_name, doc.mime_type, doc.notes, doc.created_at,
+               u.full_name as uploaded_by_name
+        FROM doctor_consultation_documents doc
+        LEFT JOIN users u ON doc.uploaded_by = u.user_id
+        WHERE doc.patient_id = $1
+        ORDER BY doc.id DESC
+        LIMIT 100
+      `, [patientId]);
+      doctorDocs = docsRes.rows;
+    }
+
     // Previous Prescriptions
     const prescRes = await db.query(`
       SELECT pr.id as prescription_id, pr.consultation_id, pr.created_at, u.full_name as doctor_name,
@@ -457,7 +473,7 @@ async function getPatientOverview(req, res) {
       ORDER BY pr.created_at DESC LIMIT 50
     `, [patientId]);
 
-    // PRO Package Prescriptions (with Given Date, Renewal Date = to_date - 5 days, and edited medicines)
+    // PRO Package Prescriptions (with Given Date, exact Renewal Date = to_date, and edited medicines)
     const pkgPrescRes = await db.query(`
       SELECT pkg.package_id,
              pkg.package_name,
@@ -465,11 +481,7 @@ async function getPatientOverview(req, res) {
              pkg.status,
              pkg.from_date as given_date,
              pkg.to_date as end_date,
-             CASE
-               WHEN pkg.to_date IS NOT NULL THEN
-                 GREATEST(COALESCE(pkg.from_date, pkg.to_date), (pkg.to_date - INTERVAL '5 days')::date)
-               ELSE NULL
-             END as renewal_date,
+             pkg.to_date as renewal_date,
              pkg.updated_at,
              COALESCE(pro_u.full_name, 'PRO') as pro_name,
              pr.id as prescription_id,
@@ -503,12 +515,20 @@ async function getPatientOverview(req, res) {
       SELECT * FROM treatment_plans WHERE patient_id = $1 ORDER BY created_at DESC LIMIT 10
     `, [patientId]);
 
-    // Mask doctor_notes if non-doctor/non-admin user calls overview
+    // Mask doctor_notes & documents if non-doctor user calls overview
+    const docsByConsult = new Map();
+    for (const d of doctorDocs) {
+      if (!docsByConsult.has(d.consultation_id)) docsByConsult.set(d.consultation_id, []);
+      docsByConsult.get(d.consultation_id).push(d);
+    }
     const sanitizedConsultations = consultsRes.rows.map(c => {
       if (req.user.role !== 'doctor' && req.user.role !== 'super_admin') {
         delete c.doctor_notes;
       }
-      return c;
+      return {
+        ...c,
+        documents: req.user.role === 'doctor' ? (docsByConsult.get(c.consultation_id) || []) : []
+      };
     });
 
     return res.json(formatResponse(true, {
@@ -516,7 +536,8 @@ async function getPatientOverview(req, res) {
       previous_consultations: sanitizedConsultations,
       previous_prescriptions: prescRes.rows,
       package_prescriptions: pkgPrescRes.rows,
-      previous_treatments: treatRes.rows
+      previous_treatments: treatRes.rows,
+      doctor_documents: doctorDocs
     }, 'Patient overview retrieved successfully'));
 
   } catch (err) {
@@ -2699,6 +2720,138 @@ async function reassignDoctor(req, res) {
   return reassignOrRescheduleAppointment(req, res, true);
 }
 
+let doctorDocsTableEnsured = false;
+async function ensureDoctorConsultationDocsTable(client = db) {
+  if (doctorDocsTableEnsured) return;
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS doctor_consultation_documents (
+      id SERIAL PRIMARY KEY,
+      consultation_id INTEGER NOT NULL REFERENCES consultations(consultation_id) ON DELETE CASCADE,
+      patient_id INTEGER NOT NULL REFERENCES patients(patient_id) ON DELETE CASCADE,
+      doctor_id INTEGER,
+      uploaded_by INTEGER REFERENCES users(user_id),
+      file_name TEXT NOT NULL,
+      mime_type TEXT,
+      file_data TEXT NOT NULL,
+      notes TEXT,
+      created_at TIMESTAMP DEFAULT now()
+    )
+  `);
+  doctorDocsTableEnsured = true;
+}
+
+async function uploadConsultationDocument(req, res) {
+  try {
+    await ensureDoctorConsultationDocsTable(db);
+    const consultId = parseInt(req.params.id, 10);
+    const { file_name, mime_type, file_data, notes } = req.body;
+    if (!consultId || !file_name || !file_data) {
+      return res.status(400).json(formatResponse(false, null, 'Consultation ID, file_name, and file_data are required'));
+    }
+    if (String(file_data).length > 7 * 1024 * 1024) {
+      return res.status(400).json(formatResponse(false, null, 'Document size exceeds 5 MB limit'));
+    }
+
+    const consultRes = await db.query(`SELECT consultation_id, patient_id, doctor_id FROM consultations WHERE consultation_id = $1`, [consultId]);
+    if (consultRes.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Consultation not found'));
+    }
+    const c = consultRes.rows[0];
+
+    const insertRes = await db.query(
+      `INSERT INTO doctor_consultation_documents (
+         consultation_id, patient_id, doctor_id, uploaded_by, file_name, mime_type, file_data, notes
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, consultation_id, patient_id, doctor_id, uploaded_by, file_name, mime_type, notes, created_at`,
+      [
+        consultId,
+        c.patient_id,
+        c.doctor_id,
+        req.user.user_id,
+        String(file_name).trim().slice(0, 255),
+        mime_type ? String(mime_type).trim().slice(0, 120) : 'application/octet-stream',
+        String(file_data),
+        notes ? String(notes).trim() : null
+      ]
+    );
+    return res.status(201).json(formatResponse(true, insertRes.rows[0], 'Document uploaded successfully'));
+  } catch (err) {
+    console.error('uploadConsultationDocument error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function getConsultationDocuments(req, res) {
+  try {
+    await ensureDoctorConsultationDocsTable(db);
+    const consultId = parseInt(req.params.id, 10);
+    if (!consultId) {
+      return res.status(400).json(formatResponse(false, null, 'Valid consultation ID is required'));
+    }
+    const result = await db.query(
+      `SELECT doc.id, doc.consultation_id, doc.patient_id, doc.file_name, doc.mime_type, doc.notes, doc.created_at,
+              u.full_name as uploaded_by_name
+       FROM doctor_consultation_documents doc
+       LEFT JOIN users u ON doc.uploaded_by = u.user_id
+       WHERE doc.consultation_id = $1
+       ORDER BY doc.id DESC`,
+      [consultId]
+    );
+    return res.json(formatResponse(true, result.rows, 'Consultation documents retrieved successfully'));
+  } catch (err) {
+    console.error('getConsultationDocuments error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function viewConsultationDocument(req, res) {
+  try {
+    await ensureDoctorConsultationDocsTable(db);
+    const docId = parseInt(req.params.docId, 10);
+    if (!docId) {
+      return res.status(400).json(formatResponse(false, null, 'Valid document ID is required'));
+    }
+    const result = await db.query(`SELECT * FROM doctor_consultation_documents WHERE id = $1`, [docId]);
+    if (result.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Document not found'));
+    }
+    const row = result.rows[0];
+    let mimeType = row.mime_type || 'application/octet-stream';
+    let base64Str = row.file_data;
+    const match = /^data:([^;]+);base64,(.+)$/.exec(row.file_data);
+    if (match) {
+      mimeType = match[1] || mimeType;
+      base64Str = match[2];
+    }
+    const buffer = Buffer.from(base64Str, 'base64');
+    const safeName = (row.file_name || `doc_${row.id}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    return res.send(buffer);
+  } catch (err) {
+    console.error('viewConsultationDocument error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
+async function deleteConsultationDocument(req, res) {
+  try {
+    await ensureDoctorConsultationDocsTable(db);
+    const docId = parseInt(req.params.docId, 10);
+    if (!docId) {
+      return res.status(400).json(formatResponse(false, null, 'Valid document ID is required'));
+    }
+    const delRes = await db.query(`DELETE FROM doctor_consultation_documents WHERE id = $1 RETURNING id`, [docId]);
+    if (delRes.rows.length === 0) {
+      return res.status(404).json(formatResponse(false, null, 'Document not found'));
+    }
+    return res.json(formatResponse(true, { id: docId }, 'Document deleted successfully'));
+  } catch (err) {
+    console.error('deleteConsultationDocument error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
 module.exports = {
   getDashboard,
   getTodayAppointments,
@@ -2735,5 +2888,9 @@ module.exports = {
   getDoctorAvailableSlots,
   updatePatient,
   rescheduleAppointment,
-  reassignDoctor
+  reassignDoctor,
+  uploadConsultationDocument,
+  getConsultationDocuments,
+  viewConsultationDocument,
+  deleteConsultationDocument
 };

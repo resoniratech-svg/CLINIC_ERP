@@ -70,6 +70,7 @@ router.post('/refunds/:id', proController.refundPayment);
 // 9. CRM / Calling & Renewals & Dues & ACQ & OC/NR
 router.get('/crm/my-calls', receptionistController.getCallRecords);
 router.post('/crm/my-calls', receptionistController.logCallRecord);
+router.get('/crm/package-renewals', receptionistController.getPackageRenewalReminders);
 router.get('/crm/patients/search', receptionistController.searchPatients);
 router.post('/calls', proController.createCall);
 router.get('/calls', proController.getTodayCalls);

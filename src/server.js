@@ -11,6 +11,7 @@ async function bootstrap() {
     await db.query("ALTER TYPE appointment_status ADD VALUE IF NOT EXISTS 'in_consultation'");
     await db.query("ALTER TYPE appointment_type ADD VALUE IF NOT EXISTS 'pickup'");
     await db.query("ALTER TYPE appointment_type ADD VALUE IF NOT EXISTS 'courier'");
+    await db.query("ALTER TYPE call_purpose_type ADD VALUE IF NOT EXISTS 'package_renewal'");
     await db.query("ALTER TABLE outbound_leads ADD COLUMN IF NOT EXISTS serial_no VARCHAR(100)");
     await db.query("ALTER TABLE outbound_leads ADD COLUMN IF NOT EXISTS problem TEXT");
     await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS village_id INTEGER");

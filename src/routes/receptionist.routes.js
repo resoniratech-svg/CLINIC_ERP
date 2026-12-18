@@ -99,6 +99,7 @@ router.post('/renewals', requireReceptionistPermission('renewal'), receptionistC
 // ──────────────────────────────────────────────────────────────────────────────
 router.post('/crm/calls', requireReceptionistPermission('crm_calling'), receptionistController.logCallRecord);
 router.get('/crm/calls',  requireReceptionistPermission('crm_calling'), receptionistController.getCallRecords);
+router.get('/crm/package-renewals', requireReceptionistPermission('crm_calling'), receptionistController.getPackageRenewalReminders);
 
 // ──────────────────────────────────────────────────────────────────────────────
 // My Tasks (follow-ups)  →  permission: followup

@@ -388,11 +388,7 @@ async function downloadReceiptPdf(req, res) {
                br.email as branch_email,
                COALESCE(rec_u.full_name, rec_u.username) as created_by_name,
                cp.coupon_code,
-               CASE
-                 WHEN pkg.to_date IS NOT NULL THEN
-                   GREATEST(COALESCE(pkg.from_date, pkg.to_date), (pkg.to_date - INTERVAL '5 days')::date)
-                 ELSE NULL
-               END as renewal_date
+               pkg.to_date as renewal_date
         FROM bills b
         JOIN patients p ON b.patient_id = p.patient_id
         LEFT JOIN branches br ON COALESCE(b.branch_id, p.branch_id, 1) = br.branch_id

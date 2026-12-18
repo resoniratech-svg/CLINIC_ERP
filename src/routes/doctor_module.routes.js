@@ -44,6 +44,12 @@ router.post('/consultations/complete', authorizeRoles('doctor', 'super_admin'), 
 router.get('/consultations', authorizeRoles('doctor', 'super_admin'), doctorController.getConsultationHistory);
 router.get('/consultations/:id', authorizeRoles('doctor', 'super_admin'), doctorController.getConsultationDetails);
 
+// Doctor-Only Consultation Documents (strictly Doctor role only)
+router.post('/consultations/:id/documents', authorizeRoles('doctor'), doctorController.uploadConsultationDocument);
+router.get('/consultations/:id/documents', authorizeRoles('doctor'), doctorController.getConsultationDocuments);
+router.get('/documents/:docId/view', authorizeRoles('doctor'), doctorController.viewConsultationDocument);
+router.delete('/documents/:docId', authorizeRoles('doctor'), doctorController.deleteConsultationDocument);
+
 // Prescriptions
 router.post('/prescriptions', authorizeRoles('doctor', 'super_admin'), doctorController.createPrescription);
 router.get('/prescriptions/mine', authorizeRoles('doctor', 'super_admin'), doctorController.getMyPrescriptions);
