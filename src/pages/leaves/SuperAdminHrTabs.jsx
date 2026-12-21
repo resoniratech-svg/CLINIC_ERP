@@ -76,7 +76,7 @@ export const AttendanceMarkingTab = () => {
         const initDraft = {};
         list.forEach((r) => {
           initDraft[r.user_id] = {
-            status: r.effective_status || 'present',
+            status: r.effective_status || null,
             remarks: r.attendance_remarks || (r.approved_leave_type ? `Approved ${r.approved_leave_type}` : ''),
           };
         });
@@ -104,13 +104,19 @@ export const AttendanceMarkingTab = () => {
   };
 
   const handleSave = async () => {
-    setSaving(true);
-    try {
-      const records = rows.map((r) => ({
+    const records = rows
+      .filter((r) => Boolean(draft[r.user_id]?.status))
+      .map((r) => ({
         user_id: r.user_id,
-        status: draft[r.user_id]?.status || 'present',
+        status: draft[r.user_id].status,
         remarks: draft[r.user_id]?.remarks || '',
       }));
+    if (records.length === 0) {
+      showToast('Please mark attendance for at least one staff member before saving', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
       const res = await hrApi.saveDailyAttendance({ date: selectedDate, records });
       if (res.success) {
         showToast(`Attendance saved for ${selectedDate}`, 'success');
@@ -219,7 +225,7 @@ export const AttendanceMarkingTab = () => {
                     );
                   })
                   .map((r) => {
-                  const currentStatus = draft[r.user_id]?.status || 'present';
+                  const currentStatus = draft[r.user_id]?.status || null;
                   return (
                     <tr key={r.user_id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4">
