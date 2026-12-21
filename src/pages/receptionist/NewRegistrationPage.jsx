@@ -54,6 +54,7 @@ export const NewRegistrationPage = () => {
   // Form State
   const [formData, setFormData] = useState({
     mobile_number: location.state?.initialMobile || location.state?.mobile || '',
+    alternate_mobile: '',
     full_name: location.state?.patientName || location.state?.leadName || location.state?.name || '',
     age: location.state?.age !== undefined && location.state?.age !== null ? String(location.state.age) : '',
     gender: location.state?.gender || 'male',
@@ -301,6 +302,7 @@ export const NewRegistrationPage = () => {
 
     setFormData({
       mobile_number: '',
+      alternate_mobile: '',
       full_name: '',
       age: '',
       gender: 'male',
@@ -423,6 +425,7 @@ export const NewRegistrationPage = () => {
     try {
       const payload = {
         mobile_number: formData.mobile_number.trim(),
+        alternate_mobile: formData.alternate_mobile?.trim() || null,
         existing_patient_id: existingPatientInfo?.patient_id || null,
         full_name: formData.full_name.trim(),
         age: formData.age ? parseInt(formData.age) : null,
@@ -595,6 +598,27 @@ export const NewRegistrationPage = () => {
                   </span>
                 )}
               </div>
+            </div>
+
+            {/* Alternative Number (Optional) */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Alternative Number (Optional)
+              </label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                value={formData.alternate_mobile || ''}
+                onChange={(e) => setFormData({ ...formData, alternate_mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const text = e.clipboardData?.getData('text') || '';
+                  setFormData({ ...formData, alternate_mobile: text.replace(/\D/g, '').slice(0, 10) });
+                }}
+                placeholder="Optional 10-digit number"
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+              />
             </div>
 
             {/* Full Name */}

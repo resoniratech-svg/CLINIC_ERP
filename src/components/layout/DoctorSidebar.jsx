@@ -135,7 +135,7 @@ export const DoctorSidebar = ({ isMobileOpen, onCloseMobile }) => {
           {/* Apply Leave */}
           <NavLink to="/doctor/leave" className={navLinkClasses} onClick={onCloseMobile}>
             <CalendarOff className="w-4 h-4" />
-            <span>Apply Leave</span>
+            <span>Leaves, Attendance &amp; Salary</span>
           </NavLink>
 
           {/* 10. My Profile */}

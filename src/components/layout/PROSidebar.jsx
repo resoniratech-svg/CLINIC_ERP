@@ -205,7 +205,7 @@ export const PROSidebar = ({ isMobileOpen, onCloseMobile }) => {
                 location.pathname.startsWith('/pro/leave') ? 'text-white' : 'text-[#1565C0]'
               }`}
             />
-            <span>Apply Leave</span>
+            <span>Leaves, Attendance &amp; Salary</span>
           </NavLink>
 
           {/* My Profile */}

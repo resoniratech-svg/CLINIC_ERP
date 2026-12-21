@@ -17,6 +17,7 @@ export const EditPatientModal = ({
   const [formData, setFormData] = useState({
     full_name: '',
     mobile_number: '',
+    alternate_mobile: '',
     age: '',
     gender: 'male',
     village_mandal: '',
@@ -38,6 +39,7 @@ export const EditPatientModal = ({
       setFormData({
         full_name: patient.full_name || patient.patient_name || '',
         mobile_number: patient.mobile_number || '',
+        alternate_mobile: patient.alternate_mobile || '',
         age: patient.age ? String(patient.age) : '',
         gender: patient.gender ? patient.gender.toLowerCase() : 'male',
         village_mandal: loc,
@@ -84,6 +86,7 @@ export const EditPatientModal = ({
       const payload = {
         full_name: formData.full_name.trim(),
         mobile_number: cleanMob,
+        alternate_mobile: (formData.alternate_mobile || '').replace(/\D/g, '').slice(0, 10) || null,
         age: formData.age ? parseInt(formData.age, 10) : null,
         gender: formData.gender,
         village_mandal: formData.village_mandal,
@@ -192,6 +195,29 @@ export const EditPatientModal = ({
               />
             </div>
             {errors.mobile_number && <span className="text-[10px] text-red-500 mt-0.5 block">{errors.mobile_number}</span>}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Alternative Number (Optional)
+            </label>
+            <div className="relative">
+              <Phone className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                value={formData.alternate_mobile || ''}
+                onChange={(e) => setFormData({ ...formData, alternate_mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const text = e.clipboardData?.getData('text') || '';
+                  setFormData({ ...formData, alternate_mobile: text.replace(/\D/g, '').slice(0, 10) });
+                }}
+                placeholder="Optional 10-digit number"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+              />
+            </div>
           </div>
         </div>
 

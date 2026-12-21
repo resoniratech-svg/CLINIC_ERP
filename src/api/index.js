@@ -159,6 +159,7 @@ export const pharmacyApi = {
   // 9. Dispensing History & Patient Search
   getDispensingHistory: (params) => axiosClient.get('/pharmacy/dispensing/history', { params }),
   searchPatients: (params) => axiosClient.get('/pharmacy/patients/search', { params }),
+  getPatientDispensedMedicines: (patientId) => axiosClient.get(`/pharmacy/patients/${patientId}/dispensed-medicines`),
 
   // 10. Pharmacy Profile
   getProfile: () => axiosClient.get('/pharmacy/profile'),
@@ -473,5 +474,17 @@ export const leavesApi = {
   getAllLeaves: (params) => axiosClient.get('/leaves', { params }),
   reviewLeave: (id, data) => axiosClient.put(`/leaves/${id}/review`, data),
   fetchProofBlob: (id) => axiosClient.get(`/leaves/${id}/proof`, { responseType: 'blob' }),
+};
+
+export const hrApi = {
+  getDailyAttendance: (params) => axiosClient.get('/hr/attendance', { params }),
+  saveDailyAttendance: (data) => axiosClient.post('/hr/attendance', data),
+  getStaffMonthlyAttendance: (userId, params) => axiosClient.get(`/hr/attendance/staff/${userId}`, { params }),
+  getSalaryConfigs: (params) => axiosClient.get('/hr/salary/configs', { params }),
+  updateSalaryConfig: (userId, data) => axiosClient.put(`/hr/salary/configs/${userId}`, data),
+  getMonthlyPayroll: (params) => axiosClient.get('/hr/payroll', { params }),
+  payStaffSalary: (data) => axiosClient.post('/hr/payroll/pay', data),
+  getMyAttendance: (params) => axiosClient.get('/hr/my/attendance', { params }),
+  getMySalary: (params) => axiosClient.get('/hr/my/salary', { params }),
 };
 

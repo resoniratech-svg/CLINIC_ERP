@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, Link } from 'react-router-dom';
 import { receptionistApi, proApi } from '../../api';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { Modal } from '../../components/common/Modal';
@@ -61,6 +61,11 @@ export const ReceptionistCrmPage = () => {
 
   const [calls, setCalls] = useState([]);
   const [packageRenewals, setPackageRenewals] = useState([]);
+  const [proTodayCalls, setProTodayCalls] = useState([]);
+  const [proRenewalsQueue, setProRenewalsQueue] = useState({ expired_packages: [], renewals: [] });
+  const [proAcqPatients, setProAcqPatients] = useState([]);
+  const [proOcnrPatients, setProOcnrPatients] = useState([]);
+  const [renewalModal, setRenewalModal] = useState(null); // { patient_id, patient_name, package_id, package_name, renewal_amount, call_status, remarks }
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -123,9 +128,39 @@ export const ReceptionistCrmPage = () => {
     }
   };
 
+  const fetchProCrmData = async () => {
+    if (!isProPortal) return;
+    try {
+      const [todayRes, renRes, acqRes, ocnrRes] = await Promise.allSettled([
+        proApi.getTodayCalls(),
+        proApi.getRenewalsQueue(),
+        proApi.getACQPatients(),
+        proApi.getOCNRPatients(),
+      ]);
+      if (todayRes.status === 'fulfilled' && todayRes.value?.success) {
+        setProTodayCalls(Array.isArray(todayRes.value.data) ? todayRes.value.data : []);
+      }
+      if (renRes.status === 'fulfilled' && renRes.value?.success && renRes.value.data) {
+        setProRenewalsQueue({
+          expired_packages: renRes.value.data.expired_packages || [],
+          renewals: renRes.value.data.renewals || [],
+        });
+      }
+      if (acqRes.status === 'fulfilled' && acqRes.value?.success) {
+        setProAcqPatients(Array.isArray(acqRes.value.data) ? acqRes.value.data : []);
+      }
+      if (ocnrRes.status === 'fulfilled' && ocnrRes.value?.success) {
+        setProOcnrPatients(Array.isArray(ocnrRes.value.data) ? ocnrRes.value.data : []);
+      }
+    } catch {
+      // ignore transient errors
+    }
+  };
+
   useEffect(() => {
     fetchCalls();
     fetchPackageRenewals();
+    fetchProCrmData();
   }, []);
 
   const handleSearchPatient = async () => {
@@ -230,6 +265,7 @@ export const ReceptionistCrmPage = () => {
         });
         fetchCalls();
         fetchPackageRenewals();
+        fetchProCrmData();
       }
     } catch (err) {
       showToast(err.message || 'Failed to log call', 'error');
@@ -402,10 +438,21 @@ export const ReceptionistCrmPage = () => {
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: 'all', label: 'All Call Records', count: tabCounts.all },
+            ...(isProPortal ? [{ id: 'today_calls', label: "Today's Calls", count: proTodayCalls.length }] : []),
             { id: 'callbacks', label: 'Callbacks', count: tabCounts.callbacks },
             { id: 'followup', label: 'Follow-ups', count: tabCounts.followup },
-            { id: 'renewal', label: 'Renewals', count: packageRenewals.length + tabCounts.renewal },
+            {
+              id: 'renewal',
+              label: 'Renewals',
+              count: packageRenewals.length + tabCounts.renewal + (isProPortal ? (proRenewalsQueue.expired_packages || []).length : 0),
+            },
             { id: 'dues', label: 'Due Reminders', count: tabCounts.dues },
+            ...(isProPortal
+              ? [
+                  { id: 'acq', label: 'ACQ Patients', count: proAcqPatients.length },
+                  { id: 'ocnr', label: 'OC / NR Patients', count: proOcnrPatients.length },
+                ]
+              : []),
           ].map((tab) => (
             <button
               key={tab.id}
@@ -502,6 +549,342 @@ export const ReceptionistCrmPage = () => {
         </div>
       </div>
 
+      {/* PRO CRM Tabs: Today's Calls, ACQ Patients, OC / NR Patients, and Renewals Queue */}
+      {isProPortal && activeTab === 'today_calls' ? (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/60">
+            <h2 className="text-sm font-black text-slate-900">Today&apos;s Calls ({proTodayCalls.length})</h2>
+          </div>
+          {proTodayCalls.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-400">No calls logged today in CRM Hub.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Time</th>
+                    <th className="py-3 px-4">Patient</th>
+                    <th className="py-3 px-4">Type / Purpose</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Remarks</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {proTodayCalls.map((tc, idx) => (
+                    <tr key={tc.call_id || tc.id || idx} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
+                        {tc.call_date || tc.created_at ? new Date(tc.call_date || tc.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <Link to={`/pro/patients/${tc.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
+                          {tc.patient_name || `Patient #${tc.patient_id}`}
+                        </Link>
+                      </td>
+                      <td className="py-3 px-4 capitalize">{tc.interaction_type} • {tc.call_purpose?.replace(/_/g, ' ')}</td>
+                      <td className="py-3 px-4 capitalize font-semibold text-slate-700">{tc.call_status?.replace(/_/g, ' ')}</td>
+                      <td className="py-3 px-4 text-slate-600">{tc.remarks || '—'}</td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPatient({
+                              patient_id: tc.patient_id,
+                              full_name: tc.patient_name || `Patient #${tc.patient_id}`,
+                              registration_id: tc.registration_id || `Patient #${tc.patient_id}`,
+                              mobile_number: tc.mobile_number || '',
+                            });
+                            setSearchResults([]);
+                            setSearchPtTerm('');
+                            setFormData({
+                              interaction_type: 'outbound',
+                              call_purpose: tc.call_purpose || 'followup',
+                              call_status: 'connected',
+                              callback_date: '',
+                              callback_time: '11:00:00',
+                              remarks: '',
+                            });
+                            setIsModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                        >
+                          <PhoneCall className="w-3 h-3" />
+                          <span>+ Log Call</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : isProPortal && activeTab === 'acq' ? (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/60">
+            <h2 className="text-sm font-black text-slate-900">ACQ Patients ({proAcqPatients.length})</h2>
+          </div>
+          {proAcqPatients.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-400">No ACQ patients found.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Patient</th>
+                    <th className="py-3 px-4">Care Plan / Package</th>
+                    <th className="py-3 px-4">Renewal Date</th>
+                    <th className="py-3 px-4">Due Amount</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {proAcqPatients.map((a) => {
+                    const isPkgDue = a.source_type === 'package_due';
+                    return (
+                      <tr key={isPkgDue ? `pkg-due-${a.package_id}` : (a.acq_id || a.id)} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <Link to={`/pro/patients/${a.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
+                            {a.patient_name || `Patient #${a.patient_id}`}
+                          </Link>
+                        </td>
+                        <td className="py-3 px-4">
+                          {isPkgDue ? (
+                            <div>
+                              <div className="font-semibold text-slate-800">{a.package_name}</div>
+                              <div className="text-[10px] text-slate-400">{a.duration_days ? `${a.duration_days} Days` : a.package_type}</div>
+                            </div>
+                          ) : (
+                            <span>{a.frequency || 'Monthly Plan'}</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-mono">{a.renewal_date || a.end_date || '—'}</td>
+                        <td className="py-3 px-4 font-mono font-bold text-red-600">{isPkgDue ? `₹${Number(a.due_amount || 0).toFixed(2)}` : '—'}</td>
+                        <td className="py-3 px-4 capitalize">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">{a.status}</span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPatient({
+                                patient_id: a.patient_id,
+                                full_name: a.patient_name || `Patient #${a.patient_id}`,
+                                registration_id: a.registration_id || `Patient #${a.patient_id}`,
+                                mobile_number: a.mobile_number || '',
+                              });
+                              setSearchResults([]);
+                              setSearchPtTerm('');
+                              setFormData({
+                                interaction_type: 'outbound',
+                                call_purpose: isPkgDue ? 'due_payment' : 'acq',
+                                call_status: 'connected',
+                                callback_date: '',
+                                callback_time: '11:00:00',
+                                remarks: isPkgDue ? `Package due follow-up: ${a.package_name}` : 'ACQ monthly care plan follow-up',
+                              });
+                              setIsModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                          >
+                            <PhoneCall className="w-3 h-3" />
+                            <span>+ Log Call</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : isProPortal && activeTab === 'ocnr' ? (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/60">
+            <h2 className="text-sm font-black text-slate-900">OC / NR Patients ({proOcnrPatients.length})</h2>
+          </div>
+          {proOcnrPatients.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-400">No OC / NR records found.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Patient</th>
+                    <th className="py-3 px-4">Class</th>
+                    <th className="py-3 px-4">Reason</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {proOcnrPatients.map((o) => (
+                    <tr key={o.oc_nr_id ? `ocnr-${o.oc_nr_id}` : `consult-${o.patient_id}-${o.id}`} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 text-slate-500">{o.marked_at ? new Date(o.marked_at).toLocaleDateString('en-IN') : '—'}</td>
+                      <td className="py-3 px-4">
+                        <Link to={`/pro/patients/${o.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
+                          {o.patient_name || `Patient #${o.patient_id}`}
+                        </Link>
+                        {(o.registration_id || o.mobile_number || o.doctor_name) && (
+                          <div className="text-[11px] text-slate-400">
+                            {[o.registration_id, o.mobile_number, o.doctor_name ? `Dr. ${o.doctor_name}` : null].filter(Boolean).join(' • ')}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 uppercase font-bold text-slate-900">{o.classification}</td>
+                      <td className="py-3 px-4 capitalize text-slate-700">{o.reason?.replace(/_/g, ' ') || 'Not given'}</td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPatient({
+                              patient_id: o.patient_id,
+                              full_name: o.patient_name || `Patient #${o.patient_id}`,
+                              registration_id: o.registration_id || `Patient #${o.patient_id}`,
+                              mobile_number: o.mobile_number || '',
+                            });
+                            setSearchResults([]);
+                            setSearchPtTerm('');
+                            setFormData({
+                              interaction_type: 'outbound',
+                              call_purpose: 'ocnr',
+                              call_status: 'connected',
+                              callback_date: '',
+                              callback_time: '11:00:00',
+                              remarks: `OC/NR follow-up (${o.classification?.toUpperCase() || 'OC'}): ${o.reason || ''}`,
+                            });
+                            setIsModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                        >
+                          <PhoneCall className="w-3 h-3" />
+                          <span>+ Log Call</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
+      {/* Package & Medicine Renewal Reminders + Recorded Package Renewals (PRO) */}
+      {isProPortal && activeTab === 'renewal' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs p-5 space-y-3">
+            <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+              Package &amp; Medicine Renewal Reminders ({(proRenewalsQueue.expired_packages || []).length})
+            </h3>
+            {(proRenewalsQueue.expired_packages || []).length === 0 ? (
+              <p className="text-xs text-slate-400 py-2">No medicine or package renewal reminders due.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {proRenewalsQueue.expired_packages.map((p) => (
+                  <div key={`med-ren-${p.package_id}`} className="py-3 flex items-center justify-between flex-wrap gap-2 text-xs">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-900">{p.package_name}</span>
+                        {p.is_med_renewal_due && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            Medicine Renewal Reminder • {p.min_med_duration_days}d least duration
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Patient: <Link to={`/pro/patients/${p.patient_id}`} className="font-bold text-[#1565C0] hover:underline">{p.patient_name}</Link>
+                        {p.is_med_renewal_due && p.med_renewal_date && ` • Medicine Renewal Date: ${p.med_renewal_date}`}
+                        {p.to_date && ` • Package Ends: ${p.to_date}`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPatient({
+                            patient_id: p.patient_id,
+                            full_name: p.patient_name,
+                            registration_id: p.registration_id || `Patient #${p.patient_id}`,
+                            mobile_number: p.mobile_number || '',
+                          });
+                          setSearchResults([]);
+                          setSearchPtTerm('');
+                          setFormData({
+                            interaction_type: 'outbound',
+                            call_purpose: 'package_renewal',
+                            call_status: 'connected',
+                            callback_date: '',
+                            callback_time: '11:00:00',
+                            remarks: `Renewal reminder: ${p.package_name}${p.med_renewal_date ? ` (Med renewal: ${p.med_renewal_date})` : ''}`,
+                          });
+                          setIsModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                      >
+                        <PhoneCall className="w-3 h-3" />
+                        <span>+ Log Renewal Call</span>
+                      </button>
+                      <Link
+                        to={`/pro/packages?patient_id=${p.patient_id}`}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs"
+                      >
+                        <span>Renew Package</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs p-5 space-y-3">
+            <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
+              Recorded Package Renewals ({(proRenewalsQueue.renewals || []).length})
+            </h3>
+            {(proRenewalsQueue.renewals || []).length === 0 ? (
+              <p className="text-xs text-slate-400 py-2">No renewals recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3">Patient</th>
+                      <th className="py-2.5 px-3">Doctor</th>
+                      <th className="py-2.5 px-3">Amount</th>
+                      <th className="py-2.5 px-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {proRenewalsQueue.renewals.map((r) => (
+                      <tr key={r.id || r.renewal_id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-medium text-slate-700">{r.renewal_date}</td>
+                        <td className="py-2.5 px-3">
+                          <Link to={`/pro/patients/${r.patient_id}`} className="font-bold text-[#1565C0] hover:underline">
+                            {r.patient_name || `Patient #${r.patient_id}`}
+                          </Link>
+                        </td>
+                        <td className="py-2.5 px-3">{r.doctor_name || '—'}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-emerald-700">₹{Number(r.amount || 0).toFixed(2)}</td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 capitalize">
+                            {r.status || 'Renewed'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Package Renewal Reminders (shown in Renewals tab for both Reception & PRO) */}
       {activeTab === 'renewal' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs overflow-hidden">
@@ -582,32 +965,43 @@ export const ReceptionistCrmPage = () => {
                           )}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPatient({
-                                patient_id: pkg.patient_id,
-                                full_name: pkg.patient_name,
-                                registration_id: pkg.registration_id || `Patient #${pkg.patient_id}`,
-                                mobile_number: pkg.mobile_number,
-                              });
-                              setSearchResults([]);
-                              setSearchPtTerm('');
-                              setFormData({
-                                interaction_type: 'outbound',
-                                call_purpose: 'package_renewal',
-                                call_status: 'connected',
-                                callback_date: '',
-                                callback_time: '11:00:00',
-                                remarks: `Package renewal follow-up: ${pkg.package_name} (Renewal: ${pkg.renewal_date})`,
-                              });
-                              setIsModalOpen(true);
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
-                          >
-                            <PhoneCall className="w-3 h-3" />
-                            <span>+ Log Renewal Call</span>
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPatient({
+                                  patient_id: pkg.patient_id,
+                                  full_name: pkg.patient_name,
+                                  registration_id: pkg.registration_id || `Patient #${pkg.patient_id}`,
+                                  mobile_number: pkg.mobile_number,
+                                });
+                                setSearchResults([]);
+                                setSearchPtTerm('');
+                                setFormData({
+                                  interaction_type: 'outbound',
+                                  call_purpose: 'package_renewal',
+                                  call_status: 'connected',
+                                  callback_date: '',
+                                  callback_time: '11:00:00',
+                                  remarks: `Package renewal follow-up: ${pkg.package_name} (Renewal: ${pkg.renewal_date})`,
+                                });
+                                setIsModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#D32F2F] hover:bg-red-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                            >
+                              <PhoneCall className="w-3 h-3" />
+                              <span>+ Log Renewal Call</span>
+                            </button>
+                            {isProPortal && (
+                              <Link
+                                to={`/pro/packages?patient_id=${pkg.patient_id}`}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-bold transition shadow-2xs"
+                              >
+                                <span>Renew Package</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </Link>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -782,6 +1176,94 @@ export const ReceptionistCrmPage = () => {
           </div>
         )}
       </div>
+      </>
+      )}
+
+      {/* Record Package Renewal Modal (PRO) */}
+      <Modal
+        isOpen={!!renewalModal}
+        onClose={() => setRenewalModal(null)}
+        title={`Record Package Renewal${renewalModal?.patient_name ? `: ${renewalModal.patient_name}` : ''}`}
+        maxWidth="max-w-md"
+      >
+        {renewalModal && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!renewalModal.patient_id || !renewalModal.renewal_amount) {
+                showToast('Renewal amount is required', 'error');
+                return;
+              }
+              setSubmitting(true);
+              try {
+                const res = await proApi.createRenewal({
+                  patient_id: parseInt(renewalModal.patient_id, 10),
+                  package_id: renewalModal.package_id ? parseInt(renewalModal.package_id, 10) : null,
+                  renewal_amount: parseFloat(renewalModal.renewal_amount),
+                  call_status: renewalModal.call_status || 'renewed',
+                  remarks: renewalModal.remarks || '',
+                });
+                if (res.success) {
+                  showToast('Package renewal recorded successfully', 'success');
+                  setRenewalModal(null);
+                  fetchProCrmData();
+                  fetchPackageRenewals();
+                } else {
+                  showToast(res.message || 'Failed to record renewal', 'error');
+                }
+              } catch (err) {
+                showToast(err.message || 'Failed to record renewal', 'error');
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            className="space-y-4 text-xs text-slate-700"
+          >
+            {renewalModal.package_name && (
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 font-bold text-slate-800">
+                Package: {renewalModal.package_name}
+              </div>
+            )}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Renewal Amount (₹) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={renewalModal.renewal_amount}
+                onChange={(e) => setRenewalModal({ ...renewalModal, renewal_amount: e.target.value })}
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 font-mono font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Remarks</label>
+              <textarea
+                rows={2}
+                value={renewalModal.remarks}
+                onChange={(e) => setRenewalModal({ ...renewalModal, remarks: e.target.value })}
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRenewalModal(null)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                {submitting ? 'Saving...' : 'Save Renewal'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Log Call Modal */}
       <Modal

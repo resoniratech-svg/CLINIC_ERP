@@ -197,7 +197,7 @@ export const Sidebar = ({ isMobileOpen, onCloseMobile, isOpen, onClose }) => {
           {/* Leave Management */}
           <NavLink to="/leaves" onClick={handleClose} className={navLinkClasses}>
             <CalendarOff className="w-4 h-4 text-red-500" />
-            <span>Leave Management</span>
+            <span>HR, Attendance &amp; Salary</span>
           </NavLink>
 
           {/* Targets */}

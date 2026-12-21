@@ -158,12 +158,6 @@ export const PharmacySidebar = ({ isMobileOpen, onCloseMobile }) => {
             <span>Returns</span>
           </NavLink>
 
-          {/* Stock Adjustments */}
-          <NavLink to="/pharmacy/adjustments" className={navLinkClasses} onClick={onCloseMobile}>
-            <Sliders className="w-4 h-4 text-[#1565C0]" />
-            <span>Stock Adjustments</span>
-          </NavLink>
-
           {/* Leads */}
           <NavLink to="/pharmacy/leads" className={navLinkClasses} onClick={onCloseMobile}>
             <UserPlus className="w-4 h-4 text-[#1565C0]" />
@@ -173,7 +167,7 @@ export const PharmacySidebar = ({ isMobileOpen, onCloseMobile }) => {
           {/* Apply Leave */}
           <NavLink to="/pharmacy/leave" className={navLinkClasses} onClick={onCloseMobile}>
             <CalendarOff className="w-4 h-4 text-[#1565C0]" />
-            <span>Apply Leave</span>
+            <span>Leaves, Attendance &amp; Salary</span>
           </NavLink>
 
           {/* My Profile */}

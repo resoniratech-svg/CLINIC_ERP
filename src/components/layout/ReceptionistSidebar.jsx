@@ -317,7 +317,7 @@ export const ReceptionistSidebar = ({ isMobileOpen, onCloseMobile }) => {
           {/* Apply Leave */}
           <NavLink to="/receptionist/leave" className={navLinkClasses} onClick={onCloseMobile}>
             <CalendarOff className="w-4 h-4 text-blue-600" />
-            <span>Apply Leave</span>
+            <span>Leaves, Attendance &amp; Salary</span>
           </NavLink>
 
           {/* My Profile — always visible */}

@@ -235,7 +235,7 @@ export const ExecutiveSidebar = ({ isMobileOpen, onCloseMobile }) => {
               className={navLinkClasses}
             >
               <CalendarOff className="w-4 h-4 text-indigo-600" />
-              <span>Apply Leave</span>
+              <span>Leaves, Attendance &amp; Salary</span>
             </NavLink>
           </div>
 

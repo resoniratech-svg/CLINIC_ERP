@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { leavesApi } from '../../api';
 import { useToast } from '../../context/ToastContext';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
-import { CalendarOff, CheckCircle2, XCircle, Clock, Search, RefreshCw, X, FileText } from 'lucide-react';
+import { CalendarOff, CheckCircle2, XCircle, Clock, Search, RefreshCw, X, FileText, Users, IndianRupee } from 'lucide-react';
+import { AttendanceMarkingTab, SalaryPayrollTab } from './SuperAdminHrTabs';
 
 const STATUS_STYLE = {
   pending: 'bg-amber-100 text-amber-800 border-amber-200',
@@ -20,6 +21,7 @@ const ROLE_LABELS = {
 
 export const LeaveManagementPage = () => {
   const { showToast } = useToast();
+  const [hrTab, setHrTab] = useState('attendance'); // 'attendance' | 'leaves' | 'salary'
   const [leaves, setLeaves] = useState([]);
   const [counts, setCounts] = useState({ total: 0, pending: 0, approved: 0, rejected: 0 });
   const [loading, setLoading] = useState(true);
@@ -115,6 +117,38 @@ export const LeaveManagementPage = () => {
         </button>
       </div>
 
+      {/* Unified 3-Tab HR Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 text-xs">
+        {[
+          { id: 'attendance', label: 'Attendance Marking', icon: Users },
+          { id: 'leaves', label: `Leaves (${counts.pending > 0 ? `${counts.pending} Pending` : counts.total})`, icon: CalendarOff },
+          { id: 'salary', label: 'Salary', icon: IndianRupee },
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setHrTab(t.id)}
+              className={`px-4 py-2 rounded-xl font-bold transition flex items-center gap-2 cursor-pointer ${
+                hrTab === t.id
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {hrTab === 'attendance' ? (
+        <AttendanceMarkingTab />
+      ) : hrTab === 'salary' ? (
+        <SalaryPayrollTab />
+      ) : (
+      <>
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
@@ -360,6 +394,8 @@ export const LeaveManagementPage = () => {
             </form>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

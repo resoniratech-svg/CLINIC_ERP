@@ -262,6 +262,7 @@ export const PharmacyInventoryHubPage = () => {
           strength: trimmedStrength || null,
           manufacturer: trimmedManufacturer || null,
           quantity: medFormData.quantity !== '' ? parseInt(medFormData.quantity, 10) : undefined,
+          expiry_date: medFormData.expiry_date || undefined,
         });
         if (res.success) {
           showToast(res.message || 'Medicine details updated successfully', 'success');
@@ -1816,20 +1817,18 @@ export const PharmacyInventoryHubPage = () => {
             />
           </div>
 
-          {!editingMed && (
-            <div>
-              <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
-                Expiry Date {medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0 ? '*' : '(Required if adding quantity)'}
-              </label>
-              <input
-                type="date"
-                required={medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0}
-                value={medFormData.expiry_date || ''}
-                onChange={(e) => setMedFormData({ ...medFormData, expiry_date: e.target.value })}
-                className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-            </div>
-          )}
+          <div>
+            <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">
+              Expiry Date {!editingMed && medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0 ? '*' : '(Optional)'}
+            </label>
+            <input
+              type="date"
+              required={!editingMed && medFormData.quantity !== '' && parseInt(medFormData.quantity, 10) > 0}
+              value={medFormData.expiry_date || ''}
+              onChange={(e) => setMedFormData({ ...medFormData, expiry_date: e.target.value })}
+              className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            />
+          </div>
 
           <div>
             <label className="block font-bold text-slate-800 uppercase text-[11px] mb-1">

@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { leavesApi } from '../../api';
 import { useToast } from '../../context/ToastContext';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
-import { CalendarOff, Plus, Clock, CheckCircle2, XCircle, RefreshCw, Upload, FileText, X } from 'lucide-react';
+import { CalendarOff, Plus, Clock, CheckCircle2, XCircle, RefreshCw, Upload, FileText, X, Calendar, IndianRupee } from 'lucide-react';
+import { MyAttendanceTab, MySalaryTab } from './StaffHrTabs';
 
 const LEAVE_TYPES = [
   { value: 'casual', label: 'Casual Leave' },
@@ -21,6 +22,7 @@ const STATUS_STYLE = {
 
 export const StaffLeavePage = () => {
   const { showToast } = useToast();
+  const [staffHrTab, setStaffHrTab] = useState('leaves'); // 'leaves' | 'attendance' | 'salary'
   const [leaves, setLeaves] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -139,10 +141,10 @@ export const StaffLeavePage = () => {
         <div>
           <h1 className="text-xl font-black text-slate-900 flex items-center gap-2.5">
             <CalendarOff className="w-5 h-5 text-[#1565C0]" />
-            <span>Apply Leave &amp; My Leave History</span>
+            <span>My Leaves, Attendance &amp; Salary</span>
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Submit leave requests to Super Admin and track approval status.
+            Apply for leave, track your attendance marked by Super Admin, and view your salary &amp; payslips.
           </p>
         </div>
         <button
@@ -155,6 +157,37 @@ export const StaffLeavePage = () => {
         </button>
       </div>
 
+      {/* Unified 3-Tab Staff HR Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 text-xs">
+        {[
+          { id: 'leaves', label: `My Leaves (${leaves.length})`, icon: CalendarOff },
+          { id: 'attendance', label: 'My Attendance', icon: Calendar },
+          { id: 'salary', label: 'My Salary', icon: IndianRupee },
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setStaffHrTab(t.id)}
+              className={`px-4 py-2 rounded-xl font-bold transition flex items-center gap-2 cursor-pointer ${
+                staffHrTab === t.id
+                  ? 'bg-[#1565C0] text-white shadow-xs'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {staffHrTab === 'attendance' ? (
+        <MyAttendanceTab />
+      ) : staffHrTab === 'salary' ? (
+        <MySalaryTab />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Apply Leave Form */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5">
@@ -353,6 +386,7 @@ export const StaffLeavePage = () => {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

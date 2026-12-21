@@ -86,6 +86,7 @@ export const PaymentReceiptTemplate = ({
   age,
   gender,
   patientMobile,
+  patientAltMobile,
   patientLocation,
   renewalDate,
   doctorName,
@@ -178,7 +179,7 @@ export const PaymentReceiptTemplate = ({
 
   return (
     <div
-      className="wecare-receipt-sheet bg-white text-slate-900 mx-auto w-full max-w-[780px] p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs print:shadow-none print:border-none print:rounded-none print:p-0 print:max-w-none"
+      className="wecare-receipt-sheet bg-white text-black mx-auto w-full max-w-[780px] p-6 sm:p-8 rounded-2xl border border-slate-300 shadow-xs print:shadow-none print:border-none print:rounded-none print:p-0 print:max-w-none"
       style={{
         fontFamily:
           "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
@@ -190,7 +191,7 @@ export const PaymentReceiptTemplate = ({
         style={{ breakInside: 'avoid' }}
       >
         <div className="flex items-start gap-3.5 min-w-0">
-          <div className="w-12 h-12 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0">
+          <div className="w-16 h-16 rounded-xl border border-slate-300 bg-white p-1 flex items-center justify-center shrink-0">
             <img
               src={CLINIC_INFO.logoSrc}
               alt={CLINIC_INFO.brandName}
@@ -203,30 +204,24 @@ export const PaymentReceiptTemplate = ({
           </div>
 
           <div className="min-w-0">
-            <h1 className="text-[18px] sm:text-[19px] font-bold text-slate-900 leading-tight m-0">
+            <h1 className="text-[18px] sm:text-[19px] font-bold text-black leading-tight m-0">
               WeCare Homeopathy Clinics
             </h1>
             <div className="text-[12.5px] font-bold text-[#1565C0] mt-0.5">
               {displayBranch}
             </div>
-            <p className="text-[10.5px] text-slate-500 mt-1 leading-snug m-0 break-words">
-              {resolvedAddress} • Ph: {resolvedPhone} • Email:{' '}
-              <a href={`mailto:${resolvedEmail}`} className="text-slate-600 no-underline hover:underline">
-                {resolvedEmail}
-              </a>
-            </p>
           </div>
         </div>
 
         <div className="sm:text-right shrink-0">
-          <span className="inline-block px-3 py-0.5 rounded-full border border-slate-300 bg-white text-[10px] font-bold uppercase tracking-wider text-slate-700">
+          <span className="inline-block px-3 py-0.5 rounded-full border border-slate-400 bg-white text-[10px] font-bold uppercase tracking-wider text-black">
             {memoLabel}
           </span>
           <div className="text-[13.5px] font-bold font-mono text-[#1565C0] mt-1.5">
             {safeText(billNumber || receiptNo, '-')}
           </div>
           {dateStr && (
-            <div className="text-[11px] text-slate-500 mt-0.5">{dateStr}</div>
+            <div className="text-[11px] text-black mt-0.5">{dateStr}</div>
           )}
         </div>
       </div>
@@ -237,14 +232,14 @@ export const PaymentReceiptTemplate = ({
         style={{ breakInside: 'avoid' }}
       >
         <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-            <User className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-black mb-1.5">
+            <User className="w-3.5 h-3.5 text-black" />
             <span>Patient Details</span>
           </div>
-          <div className="text-[15px] font-bold text-slate-900 uppercase break-words">
+          <div className="text-[15px] font-bold text-black uppercase break-words">
             {safeText(patientName, '-')}
           </div>
-          <div className="text-[12px] text-slate-600 flex flex-wrap gap-x-5 gap-y-0.5">
+          <div className="text-[12px] text-black flex flex-wrap gap-x-5 gap-y-0.5">
             <span>
               Reg ID:{' '}
               <span className="font-mono font-bold text-[#1565C0]">
@@ -254,6 +249,11 @@ export const PaymentReceiptTemplate = ({
             <span>
               Mobile: <span className="font-mono">{safeText(patientMobile, '-')}</span>
             </span>
+            {safeText(patientAltMobile, '') !== '' && (
+              <span>
+                Alt. Mobile: <span className="font-mono">{patientAltMobile}</span>
+              </span>
+            )}
             {renewalDate && (
               <span>
                 Renewal Date:{' '}
@@ -268,7 +268,7 @@ export const PaymentReceiptTemplate = ({
             )}
           </div>
           {demoParts.length > 0 && (
-            <div className="text-[11.5px] text-slate-500 pt-0.5">
+            <div className="text-[11.5px] text-black pt-0.5">
               {demoParts.join(' • ')}
             </div>
           )}
@@ -282,7 +282,7 @@ export const PaymentReceiptTemplate = ({
       >
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            <tr className="bg-slate-50 border-b border-slate-300 text-[10px] font-bold uppercase tracking-wider text-black">
               <th className="py-2.5 px-3.5 w-10">#</th>
               <th className="py-2.5 px-3.5">Charge Category</th>
               <th className="py-2.5 px-3.5">Description</th>
@@ -293,17 +293,17 @@ export const PaymentReceiptTemplate = ({
               <th className="py-2.5 px-3.5 text-right">Net Payable</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 text-[12px]">
+          <tbody className="divide-y divide-slate-200 text-[12px]">
             {lineItems.map((row, idx) => (
               <tr key={row.key}>
-                <td className="py-3 px-3.5 text-slate-500 font-mono">{idx + 1}</td>
-                <td className="py-3 px-3.5 font-bold text-slate-900 capitalize">
+                <td className="py-3 px-3.5 text-black font-mono">{idx + 1}</td>
+                <td className="py-3 px-3.5 font-bold text-black capitalize">
                   {row.category}
                 </td>
-                <td className="py-3 px-3.5 text-slate-700 break-words">
+                <td className="py-3 px-3.5 text-black break-words">
                   {row.description}
                 </td>
-                <td className="py-3 px-3.5 text-right font-mono text-slate-700">
+                <td className="py-3 px-3.5 text-right font-mono text-black">
                   {formatReceiptCurrency(row.standardFee)}
                 </td>
                 {hasDiscount && (
@@ -311,7 +311,7 @@ export const PaymentReceiptTemplate = ({
                     {row.discount > 0 ? `-${formatReceiptCurrency(row.discount)}` : '—'}
                   </td>
                 )}
-                <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-900">
+                <td className="py-3 px-3.5 text-right font-mono font-bold text-black">
                   {formatReceiptCurrency(row.netPayable)}
                 </td>
               </tr>
@@ -326,7 +326,7 @@ export const PaymentReceiptTemplate = ({
         style={{ breakInside: 'avoid' }}
       >
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-black mb-2">
             Payment Status
           </div>
           {isPaidFull ? (
@@ -347,8 +347,8 @@ export const PaymentReceiptTemplate = ({
 
         <div className="min-w-[240px] space-y-1.5 text-[12px]">
           <div className="flex items-center justify-between gap-6">
-            <span className="text-slate-600">Subtotal:</span>
-            <span className="font-mono text-slate-800">{formatReceiptCurrency(safeBase)}</span>
+            <span className="text-black">Subtotal:</span>
+            <span className="font-mono text-black">{formatReceiptCurrency(safeBase)}</span>
           </div>
           {safeDiscount > 0 && (
             <div className="flex items-center justify-between gap-6 text-emerald-700">
@@ -357,13 +357,13 @@ export const PaymentReceiptTemplate = ({
             </div>
           )}
           {safeTax > 0 && (
-            <div className="flex items-center justify-between gap-6 text-slate-600">
+            <div className="flex items-center justify-between gap-6 text-black">
               <span>GST / Tax:</span>
               <span className="font-mono">{formatReceiptCurrency(safeTax)}</span>
             </div>
           )}
-          <div className="flex items-center justify-between gap-6 pt-1 border-t border-slate-100">
-            <span className="font-bold text-slate-900 text-[13.5px]">Final Total:</span>
+          <div className="flex items-center justify-between gap-6 pt-1 border-t border-slate-200">
+            <span className="font-bold text-black text-[13.5px]">Final Total:</span>
             <span className="font-mono font-bold text-[#1565C0] text-[14.5px]">
               {formatReceiptCurrency(safeGrandTotal)}
             </span>
@@ -382,7 +382,7 @@ export const PaymentReceiptTemplate = ({
       {/* 5. PAYMENT RECEIPTS LIST */}
       {displayPayments.length > 0 && (
         <div className="mt-5" style={{ breakInside: 'avoid' }}>
-          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-600 mb-2">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider text-black mb-2">
             Payment Receipts ({displayPayments.length})
           </div>
           <div className="space-y-2">
@@ -391,10 +391,10 @@ export const PaymentReceiptTemplate = ({
                 key={p.payment_id || idx}
                 className="rounded-xl border border-emerald-200 bg-emerald-50/20 px-4 py-2.5 flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-2 text-[12.5px] text-slate-800">
+                <div className="flex items-center gap-2 text-[12.5px] text-black">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>
-                    <strong className="text-slate-900">
+                    <strong className="text-black">
                       Receipt #{p.payment_id || idx + 1}
                     </strong>{' '}
                     Via {formatPaymentMethodLabel(p.payment_method || paymentMethod)}
@@ -405,7 +405,7 @@ export const PaymentReceiptTemplate = ({
                     {formatReceiptCurrency(p.amount ?? safePaid)}
                   </div>
                   {(p.payment_date || dateStr) && (
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[10px] text-black">
                       {formatShortDate(p.payment_date) || dateStr}
                     </div>
                   )}
@@ -419,13 +419,13 @@ export const PaymentReceiptTemplate = ({
       {/* 6. TERMS & CONDITIONS */}
       {Array.isArray(terms) && terms.length > 0 && (
         <div
-          className="mt-5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-slate-700"
+          className="mt-5 rounded-xl border border-slate-300 bg-slate-50/60 p-3.5 text-black"
           style={{ breakInside: 'avoid' }}
         >
-          <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-700 underline mb-1.5">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider text-black underline mb-1.5">
             TERMS &amp; CONDITIONS:
           </div>
-          <ul className="list-disc pl-5 space-y-0.5 text-[10px] leading-[1.35] text-slate-600 m-0">
+          <ul className="list-disc pl-5 space-y-0.5 text-[10px] leading-[1.35] text-black m-0">
             {terms.map((line, idx) => (
               <li key={idx}>{line}</li>
             ))}
@@ -435,18 +435,28 @@ export const PaymentReceiptTemplate = ({
 
       {/* 7. FOOTER / SIGNATURES */}
       <div
-        className="mt-8 pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[11.5px] leading-snug text-slate-700"
+        className="mt-8 pt-4 border-t border-slate-300 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[11.5px] leading-snug text-black"
         style={{ breakInside: 'avoid' }}
       >
         <div className="text-left space-y-1">
-          <div className="font-semibold text-slate-800">Patient / Attendants Signature</div>
+          <div className="font-semibold text-black">Patient / Attendants Signature</div>
           <div>Mobile:</div>
         </div>
 
         <div className="text-right space-y-1">
-          <div className="font-semibold text-slate-800">Authorized Signatory Cashier</div>
+          <div className="font-semibold text-black">Authorized Signatory Cashier</div>
           <div>Name: {CLINIC_INFO.authorizedCashierName}</div>
         </div>
+      </div>
+
+      {/* 8. BOTTOM CLINIC ADDRESS FOOTER */}
+      <div
+        className="mt-5 pt-3 border-t border-slate-300 text-center text-[10.5px] text-black leading-snug"
+        style={{ breakInside: 'avoid' }}
+      >
+        <div className="font-bold">WeCare Homeopathy Clinics — {displayBranch}</div>
+        <div>{resolvedAddress}</div>
+        <div>Ph: {resolvedPhone} • Email: {resolvedEmail}</div>
       </div>
     </div>
   );

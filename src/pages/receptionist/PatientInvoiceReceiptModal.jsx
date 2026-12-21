@@ -138,6 +138,7 @@ export const PatientInvoiceReceiptModal = ({
     age: currentPatient?.age,
     gender: currentPatient?.gender,
     patientMobile: currentPatient?.mobile_number,
+    patientAltMobile: currentPatient?.alternate_mobile,
     patientLocation: currentPatient?.location || currentPatient?.village || currentPatient?.city,
     doctorName: currentInvoice?.doctor_name || currentPatient?.doctor_name,
     doctorSpecialization: currentInvoice?.specialization || currentPatient?.specialization,

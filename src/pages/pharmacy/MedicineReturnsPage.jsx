@@ -40,6 +40,9 @@ export const MedicineReturnsPage = () => {
   const [patientSearchResults, setPatientSearchResults] = useState([]);
   const [patientSearching, setPatientSearching] = useState(false);
   const [selectedPatient, setSelectedPatient] = useState(null);
+  const [dispensedMedicines, setDispensedMedicines] = useState([]);
+  const [loadingDispensed, setLoadingDispensed] = useState(false);
+  const [selectedDispensedItem, setSelectedDispensedItem] = useState(null);
 
   const [formData, setFormData] = useState({
     patient_id: '',
@@ -87,6 +90,9 @@ export const MedicineReturnsPage = () => {
     setPatientSearchTerm('');
     setPatientSearchResults([]);
     setSelectedPatient(null);
+    setDispensedMedicines([]);
+    setSelectedDispensedItem(null);
+    setStockBatches([]);
     setFormData({
       patient_id: '',
       prescription_id: '',
@@ -131,7 +137,55 @@ export const MedicineReturnsPage = () => {
     setPatientSearchResults([]);
   };
 
+  const loadPatientDispensed = async (patientId) => {
+    if (!patientId) {
+      setDispensedMedicines([]);
+      return;
+    }
+    setLoadingDispensed(true);
+    try {
+      const res = await pharmacyApi.getPatientDispensedMedicines(patientId);
+      if (res.success) {
+        setDispensedMedicines(res.data || []);
+      } else {
+        setDispensedMedicines([]);
+      }
+    } catch {
+      setDispensedMedicines([]);
+    } finally {
+      setLoadingDispensed(false);
+    }
+  };
+
+  const handleSelectDispensedItem = async (item) => {
+    setSelectedDispensedItem(item);
+    setFormData((prev) => ({
+      ...prev,
+      prescription_id: String(item.prescription_id || ''),
+      medicine_id: String(item.medicine_id || ''),
+      stock_id: item.stock_id ? String(item.stock_id) : '',
+      return_quantity: item.returnable_qty > 0 ? String(item.returnable_qty) : String(item.taken_qty || ''),
+    }));
+    if (item.medicine_id) {
+      try {
+        const bRes = await pharmacyApi.getMedicineBatches(item.medicine_id);
+        if (bRes.success) {
+          const batches = bRes.data || [];
+          setStockBatches(batches);
+          if (item.stock_id && batches.some(b => String(b.id) === String(item.stock_id))) {
+            setFormData((prev) => ({ ...prev, stock_id: String(item.stock_id) }));
+          } else if (batches.length > 0) {
+            setFormData((prev) => ({ ...prev, stock_id: String(batches[0].id) }));
+          }
+        }
+      } catch (err) {
+        console.error('Error loading batches:', err);
+      }
+    }
+  };
+
   const handleMedicineChange = async (medId) => {
+    setSelectedDispensedItem(null);
     setFormData((prev) => ({ ...prev, medicine_id: medId, stock_id: '' }));
     if (!medId) {
       setStockBatches([]);
@@ -160,6 +214,10 @@ export const MedicineReturnsPage = () => {
     const qty = parseInt(formData.return_quantity, 10);
     if (isNaN(qty) || qty <= 0) {
       showToast('Return quantity must be a positive number', 'warning');
+      return;
+    }
+    if (selectedDispensedItem && qty > selectedDispensedItem.returnable_qty) {
+      showToast(`Return quantity cannot exceed patient's returnable quantity (${selectedDispensedItem.returnable_qty} units)`, 'warning');
       return;
     }
 
@@ -454,12 +512,31 @@ export const MedicineReturnsPage = () => {
               searchFn={(term) => pharmacyApi.searchPatients({ search: term })}
               onSelect={(p) => {
                 setSelectedPatient(p);
-                setFormData((prev) => ({ ...prev, patient_id: p.patient_id }));
+                setSelectedDispensedItem(null);
+                setFormData((prev) => ({
+                  ...prev,
+                  patient_id: p.patient_id,
+                  prescription_id: '',
+                  medicine_id: '',
+                  stock_id: '',
+                  return_quantity: '',
+                }));
+                loadPatientDispensed(p.patient_id);
               }}
               selectedItem={selectedPatient}
               onClear={() => {
                 setSelectedPatient(null);
-                setFormData((prev) => ({ ...prev, patient_id: '' }));
+                setDispensedMedicines([]);
+                setSelectedDispensedItem(null);
+                setStockBatches([]);
+                setFormData((prev) => ({
+                  ...prev,
+                  patient_id: '',
+                  prescription_id: '',
+                  medicine_id: '',
+                  stock_id: '',
+                  return_quantity: '',
+                }));
               }}
               placeholder="Search patient by name, mobile, or enter Patient ID..."
               findButtonColor="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white"
@@ -482,34 +559,81 @@ export const MedicineReturnsPage = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Prescription ID (Optional)
-              </label>
-              <input
-                type="number"
-                value={formData.prescription_id}
-                onChange={(e) => setFormData({ ...formData, prescription_id: e.target.value })}
-                placeholder="e.g. 12"
-                className="w-full bg-white border border-slate-200 text-slate-800 text-xs rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-              />
+          {/* Recently Taken Medicines by Selected Patient */}
+          {selectedPatient && (
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                  Recently Taken Medicines ({dispensedMedicines.length})
+                </span>
+                {loadingDispensed && <span className="text-[10px] text-blue-600 font-semibold">Loading...</span>}
+              </div>
+              {!loadingDispensed && dispensedMedicines.length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  No dispensed medicines found for this patient. You can still select a medicine manually below.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {dispensedMedicines.map((item) => {
+                    const isPicked = selectedDispensedItem?.item_id === item.item_id;
+                    return (
+                      <button
+                        key={`${item.prescription_id}-${item.item_id}`}
+                        type="button"
+                        onClick={() => handleSelectDispensedItem(item)}
+                        className={`w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
+                          isPicked
+                            ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300'
+                            : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                            <span>{item.medicine_name} {item.strength && <span className="text-slate-500 font-normal">({item.strength})</span>}</span>
+                            {item.package_name && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                                Pkg: {item.package_name}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            Rx #{item.prescription_id}
+                            {item.batch_number ? ` • Batch: ${item.batch_number}` : ''}
+                            {item.dispensed_at ? ` • ${new Date(item.dispensed_at).toLocaleDateString('en-IN')}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            Taken: {item.taken_qty} units
+                          </span>
+                          {item.already_returned_qty > 0 && (
+                            <div className="text-[10px] text-amber-700 font-semibold mt-0.5">
+                              Returned: {item.already_returned_qty} • Left: {item.returnable_qty}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+          )}
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Return Quantity *
-              </label>
-              <input
-                type="number"
-                min="1"
-                value={formData.return_quantity}
-                onChange={(e) => setFormData({ ...formData, return_quantity: e.target.value })}
-                placeholder="e.g. 10"
-                className="w-full bg-white border border-slate-200 text-slate-800 text-xs rounded-xl p-2.5 font-bold focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                required
-              />
-            </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+              Return Quantity * {selectedDispensedItem && <span className="text-blue-700 font-semibold normal-case">(Taken: {selectedDispensedItem.taken_qty}, Max returnable: {selectedDispensedItem.returnable_qty})</span>}
+            </label>
+            <input
+              type="number"
+              min="1"
+              max={selectedDispensedItem ? selectedDispensedItem.returnable_qty : undefined}
+              value={formData.return_quantity}
+              onChange={(e) => setFormData({ ...formData, return_quantity: e.target.value })}
+              placeholder="e.g. 10"
+              className="w-full bg-white border border-slate-200 text-slate-800 text-xs rounded-xl p-2.5 font-bold focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+              required
+            />
           </div>
 
           {/* Medicine Selector */}
