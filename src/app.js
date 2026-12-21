@@ -43,6 +43,7 @@ app.use('/api/v1/outbound', require('./routes/executive.routes'));
 app.use('/api/v1/coupons', require('./routes/coupons.routes'));
 app.use('/api/v1/documents', require('./routes/documents.routes'));
 app.use('/api/v1/leaves', require('./routes/leaves.routes'));
+app.use('/api/v1/hr', require('./routes/hr.routes'));
 
 // Super Admin Aliases
 app.use('/api/v1/super-admin/doctors', require('./routes/doctors.routes'));

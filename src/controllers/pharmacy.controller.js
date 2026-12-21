@@ -1722,7 +1722,8 @@ async function updateMedicine(req, res) {
       category, 
       manufacturer, 
       reorder_level, 
-      status 
+      status,
+      expiry_date 
     } = req.body;
 
     await client.query('BEGIN');
@@ -1755,6 +1756,16 @@ async function updateMedicine(req, res) {
         return res.status(400).json(formatResponse(false, null, 'Quantity must be a valid non-negative number'));
       }
       parsedQty = q;
+    }
+
+    let parsedExpiryDate = null;
+    if (expiry_date !== undefined && expiry_date !== null && String(expiry_date).trim() !== '') {
+      const trimmedExp = String(expiry_date).trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedExp)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json(formatResponse(false, null, 'Expiry Date must be a valid YYYY-MM-DD date'));
+      }
+      parsedExpiryDate = trimmedExp;
     }
 
     const branchId = req.user?.branch_id || 1;
@@ -1953,10 +1964,10 @@ async function updateMedicine(req, res) {
           await client.query(`
             INSERT INTO medicine_stock (
               medicine_id, batch_number, expiry_date, quantity, branch_id, received_date
-            ) VALUES ($1, $2, CURRENT_DATE + INTERVAL '2 years', $3, $4, CURRENT_DATE)
+            ) VALUES ($1, $2, COALESCE($5::date, CURRENT_DATE + INTERVAL '2 years'), $3, $4, CURRENT_DATE)
             ON CONFLICT (medicine_id, batch_number)
             DO UPDATE SET quantity = medicine_stock.quantity + $3, updated_at = now()
-          `, [medId, batchNum, diff, branchId]);
+          `, [medId, batchNum, diff, branchId, parsedExpiryDate]);
 
           await client.query(`
             INSERT INTO stock_transactions (
@@ -1985,6 +1996,14 @@ async function updateMedicine(req, res) {
           }
         }
       }
+    }
+
+    if (parsedExpiryDate) {
+      await client.query(
+        `UPDATE medicine_stock SET expiry_date = $1::date, updated_at = now() WHERE medicine_id = $2`,
+        [parsedExpiryDate, medId]
+      );
+      updatedMed.expiry_date = parsedExpiryDate;
     }
 
     const finalQtyRes = await client.query(
@@ -4260,6 +4279,59 @@ async function recordDispenseSlipPrint(req, res) {
   }
 }
 
+async function getPatientDispensedMedicines(req, res) {
+  try {
+    const patientId = parseInt(req.params.patientId, 10);
+    if (isNaN(patientId)) {
+      return res.status(400).json(formatResponse(false, null, 'Invalid patient ID'));
+    }
+    const branchId = req.user?.branch_id || 1;
+    const result = await db.query(`
+      SELECT
+        pi.id as item_id,
+        pr.id as prescription_id,
+        pr.package_id,
+        pk.package_name,
+        pi.medicine_id,
+        mm.medicine_name,
+        mm.strength,
+        mm.medicine_type as dosage_form,
+        COALESCE(mm.serial_number, 'MED-' || LPAD(mm.id::text, 5, '0')) as serial_number,
+        pi.selected_batch_id as stock_id,
+        ms.batch_number,
+        ms.expiry_date,
+        COALESCE(NULLIF(pi.dispensed_quantity, 0), pi.quantity, 0)::int as taken_qty,
+        COALESCE((
+          SELECT SUM(mr.return_quantity)
+          FROM medicine_returns mr
+          WHERE mr.patient_id = pr.patient_id
+            AND mr.medicine_id = pi.medicine_id
+            AND (mr.prescription_id = pr.id OR mr.prescription_id IS NULL)
+        ), 0)::int as already_returned_qty,
+        COALESCE(pi.dispensed_at, pr.created_at) as dispensed_at,
+        pi.dispense_status
+      FROM prescription_items pi
+      JOIN prescriptions pr ON pi.prescription_id = pr.id
+      LEFT JOIN packages pk ON pr.package_id = pk.package_id
+      JOIN medicine_master mm ON pi.medicine_id = mm.id
+      LEFT JOIN medicine_stock ms ON pi.selected_batch_id = ms.id
+      WHERE pr.patient_id = $1
+        AND pr.branch_id = $2
+        AND (pi.dispensed = true OR pi.dispense_status IN ('dispensed', 'partially_dispensed') OR COALESCE(pi.dispensed_quantity, 0) > 0)
+      ORDER BY COALESCE(pi.dispensed_at, pr.created_at) DESC, pi.id DESC
+    `, [patientId, branchId]);
+
+    const rows = result.rows.map(r => ({
+      ...r,
+      returnable_qty: Math.max(0, (r.taken_qty || 0) - (r.already_returned_qty || 0)),
+    }));
+    return res.json(formatResponse(true, rows, 'Patient dispensed medicines retrieved successfully'));
+  } catch (err) {
+    console.error('getPatientDispensedMedicines error:', err);
+    return res.status(500).json(formatResponse(false, null, 'Internal server error'));
+  }
+}
+
 module.exports = {
   blockClinicalModification,
   blockProhibitedAction,
@@ -4303,6 +4375,7 @@ module.exports = {
   createMedicineReturn,
   getMedicineReturns,
   getDispensingHistory,
+  getPatientDispensedMedicines,
   searchPatients,
   getProfile,
   updateProfile,

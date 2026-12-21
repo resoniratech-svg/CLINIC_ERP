@@ -106,6 +106,7 @@ router.get('/returns', authorizeRoles('pharmacy', 'super_admin'), pharmacyContro
 
 // 13. Dispensing History & Patient Search
 router.get('/dispensing/history', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.getDispensingHistory);
+router.get('/patients/:patientId/dispensed-medicines', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.getPatientDispensedMedicines);
 router.get('/patients/search', authorizeRoles('pharmacy', 'super_admin'), pharmacyController.searchPatients);
 
 // 14. Pharmacy Profile

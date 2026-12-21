@@ -5066,7 +5066,7 @@ async function getBillDetails(req, res) {
 
     const billRes = await db.query(`
       SELECT b.*,
-             p.full_name as patient_name, p.registration_id, p.mobile_number, p.age, p.gender,
+             p.full_name as patient_name, p.registration_id, p.mobile_number, p.alternate_mobile, p.age, p.gender,
              p.branch_id as patient_branch_id,
              COALESCE(p.village, p.mandal, 'Karimnagar') as patient_location,
              COALESCE(br.branch_name, 'Karimnagar Main Branch') as branch_name,

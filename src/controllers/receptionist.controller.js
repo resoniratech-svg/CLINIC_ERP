@@ -701,6 +701,9 @@ async function registerPatient(req, res) {
     const b = req.body.billing || {};
 
     const mobile_number = req.body.mobile_number || p.mobile_number;
+    const rawAltMobile = req.body.alternate_mobile !== undefined ? req.body.alternate_mobile : p.alternate_mobile;
+    const cleanAltMobile = rawAltMobile ? String(rawAltMobile).replace(/\D/g, '').slice(0, 15) : '';
+    const alternate_mobile = cleanAltMobile || null;
     const full_name = req.body.full_name || p.full_name;
     const age = req.body.age !== undefined ? req.body.age : p.age;
     const gender = req.body.gender || p.gender;
@@ -879,12 +882,12 @@ async function registerPatient(req, res) {
 
       const newPtRes = await client.query(`
         INSERT INTO patients (
-          full_name, mobile_number, age, gender, village, mandal, village_id, mandal_id, address, ailment_reason,
+          full_name, mobile_number, alternate_mobile, age, gender, village, mandal, village_id, mandal_id, address, ailment_reason,
           registration_id, registration_date, registration_expiry, patient_type, branch_id, registered_by, source
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'new', $14, $15, $16)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'new', $15, $16, $17)
         RETURNING *
       `, [
-        full_name.trim(), numericMobile, parsedAge, cleanGender,
+        full_name.trim(), numericMobile, alternate_mobile, parsedAge, cleanGender,
         locResolution.village || null,
         locResolution.mandal || null,
         locResolution.village_id || null,
@@ -947,13 +950,10 @@ async function registerPatient(req, res) {
         return res.status(403).json(formatResponse(false, null, 'Receptionist does not have permission to apply discounts'));
       }
 
-      // Check max discount rule
-      const ruleRes = await client.query(`SELECT max_discount_pct FROM master_discount_rules LIMIT 1`);
-      const maxPct = ruleRes.rows.length > 0 ? parseFloat(ruleRes.rows[0].max_discount_pct) : 20.0;
-      const maxAllowedDisc = (baseFee * maxPct) / 100.0;
-      if (discount > maxAllowedDisc) {
+      // Allow discount up to 100% of baseFee
+      if (discount > baseFee) {
         await client.query('ROLLBACK');
-        return res.status(400).json(formatResponse(false, null, `Discount amount (${discount}) exceeds max allowed limit (${maxAllowedDisc} / ${maxPct}%)`));
+        return res.status(400).json(formatResponse(false, null, `Discount amount (${discount}) cannot exceed fee (${baseFee})`));
       }
     }
 
@@ -1149,6 +1149,7 @@ async function updatePatient(req, res) {
     const {
       full_name,
       mobile_number,
+      alternate_mobile,
       age,
       gender,
       village_mandal,
@@ -1185,6 +1186,12 @@ async function updatePatient(req, res) {
       }
 
       cleanMobile = numericMobile;
+    }
+
+    let cleanAlternateMobile = currentPatient.alternate_mobile || null;
+    if (alternate_mobile !== undefined) {
+      const altDigits = String(alternate_mobile || '').replace(/\D/g, '').slice(0, 15);
+      cleanAlternateMobile = altDigits || null;
     }
 
     // Validate age
@@ -1251,13 +1258,14 @@ async function updatePatient(req, res) {
           address = $9,
           ailment_reason = $10,
           source = $11,
+          alternate_mobile = $12,
           updated_at = now()
-      WHERE patient_id = $12
+      WHERE patient_id = $13
       RETURNING *
     `, [
       cleanFullName, cleanMobile, cleanAge, cleanGender,
       cleanVillage, cleanMandal, cleanVillageId, cleanMandalId,
-      cleanAddress, cleanAilment, cleanSource,
+      cleanAddress, cleanAilment, cleanSource, cleanAlternateMobile,
       patientId
     ]);
 
@@ -2591,12 +2599,10 @@ async function createConsultationBill(req, res) {
         return res.status(403).json(formatResponse(false, null, 'Receptionist does not have permission to apply discounts'));
       }
 
-      const ruleRes = await client.query(`SELECT max_discount_pct FROM master_discount_rules LIMIT 1`);
-      const maxPct = ruleRes.rows.length > 0 ? parseFloat(ruleRes.rows[0].max_discount_pct) : 20.0;
-      const maxAllowedDisc = (baseFee * maxPct) / 100.0;
-      if (discount > maxAllowedDisc) {
+      // Allow discount up to 100% of baseFee
+      if (discount > baseFee) {
         await client.query('ROLLBACK');
-        return res.status(400).json(formatResponse(false, null, `Discount amount (${discount}) exceeds max allowed limit (${maxAllowedDisc})`));
+        return res.status(400).json(formatResponse(false, null, `Discount amount (${discount}) cannot exceed fee (${baseFee})`));
       }
     }
 

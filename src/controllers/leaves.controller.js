@@ -83,19 +83,26 @@ async function applyLeave(req, res) {
     if (req.user.role === 'doctor') {
       const docRes = await client.query(`SELECT doctor_id FROM doctors WHERE user_id = $1 LIMIT 1`, [req.user.user_id]);
       if (docRes.rows.length > 0) {
-        const dlRes = await client.query(
-          `INSERT INTO doctor_leaves (doctor_id, leave_date, from_date, to_date, reason, status)
-           VALUES ($1, $2::date, $2::date, $3::date, $4, 'pending')
-           RETURNING id`,
-          [docRes.rows[0].doctor_id, from_date, to_date, String(reason).trim()]
-        ).catch(() => ({ rows: [] }));
-        doctorLeaveId = dlRes.rows[0]?.id || null;
+        await client.query('SAVEPOINT doctor_leave_sp');
+        try {
+          const dlRes = await client.query(
+            `INSERT INTO doctor_leaves (doctor_id, leave_date, from_date, to_date, reason, status)
+             VALUES ($1, $2::date, $2::date, $3::date, $4, 'pending')
+             RETURNING id`,
+            [docRes.rows[0].doctor_id, from_date, to_date, String(reason).trim()]
+          );
+          await client.query('RELEASE SAVEPOINT doctor_leave_sp');
+          doctorLeaveId = dlRes.rows[0]?.id || null;
+        } catch (dlErr) {
+          await client.query('ROLLBACK TO SAVEPOINT doctor_leave_sp');
+          await client.query('RELEASE SAVEPOINT doctor_leave_sp');
+        }
       }
     }
 
     const cleanProofData = proof_data ? String(proof_data) : null;
     if (cleanProofData && cleanProofData.length > 7 * 1024 * 1024) {
-      client.release();
+      await client.query('ROLLBACK');
       return res.status(400).json(formatResponse(false, null, 'Proof document is too large (max 5 MB)'));
     }
     const cleanProofName = proof_file_name ? String(proof_file_name).trim().slice(0, 255) : null;

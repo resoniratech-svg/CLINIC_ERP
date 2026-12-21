@@ -16,6 +16,7 @@ async function bootstrap() {
     await db.query("ALTER TABLE outbound_leads ADD COLUMN IF NOT EXISTS problem TEXT");
     await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS village_id INTEGER");
     await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS mandal_id INTEGER");
+    await db.query("ALTER TABLE patients ADD COLUMN IF NOT EXISTS alternate_mobile VARCHAR(20)");
     await db.query("ALTER TABLE branches ALTER COLUMN branch_code DROP NOT NULL");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_required BOOLEAN NOT NULL DEFAULT false");
